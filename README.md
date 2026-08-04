@@ -1,3 +1,5 @@
+# Chroma is discontinued as of 8/4/2026 (MM/DD/YYYY), it will **NOT** be updated any more but the source code will remain to be here for you to read, you could use it for whatever you'd like as I don't really care. I do **NOT** recommend still using this script as it likely does not work anymore.
+
 <div align="center">
 
 # 💜 Chroma
