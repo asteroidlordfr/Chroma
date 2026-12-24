@@ -15,6 +15,10 @@ Comments are placed as **DEV COMMENTS**, it is meant to explain parts of the cod
 repeat task.wait() until game:IsLoaded()
 task.wait(0.3)
 
+local queueteleport = queue_on_teleport
+    or (syn and syn.queue_on_teleport)
+    or (fluxus and fluxus.queue_on_teleport)
+
 local Library = loadstring(game:HttpGet('https://raw.githubusercontent.com/asteroidlordfr/Chroma/main/Source/Library.lua'))()
 local MODULE_BASE = "https://raw.githubusercontent.com/asteroidlordfr/Chroma/main/Source/Modules/"
 
@@ -79,7 +83,7 @@ local ModuleOrder = {
 
 local Window = Library:CreateWindow({
    Name = "🟢 Chroma",
-   LoadingTitle = "An open-sourced Roblox universal cheat.",
+   LoadingTitle = "An open-sourced Roblox universal script.",
    LoadingSubtitle = "Licensed under GPLv3",
    Theme = "Ocean",
    ConfigurationSaving = {Enabled = true, FolderName = "ChromaConfigs", FileName = "Chroma"},
@@ -91,4 +95,8 @@ for _, name in ipairs(ModuleOrder) do
     if module and type(module) == "table" and module.Initialize then
         module.Initialize(Core, Window)
     end
+end
+
+if queueteleport then
+    queueteleport([[loadstring(game:HttpGet('https://raw.githubusercontent.com/asteroidlordfr/Chroma/refs/heads/main/Source/Chroma.lua'))()]])
 end
