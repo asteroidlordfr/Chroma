@@ -15,8 +15,11 @@ Comments are placed as **DEV COMMENTS**, it is meant to explain parts of the cod
 return {
     Initialize = function(Core, Window)
         local ScriptsTab = Window:CreateTab("📎 Scripts")
-        
-        ScriptsTab:CreateButton({Name = "Update Chroma", Callback = function() loadstring(game:HttpGet("https://raw.githubusercontent.com/asteroidlordfr/Chroma/main/Source/Chroma.lua"))() end})
+
+        ScriptsTab:CreateButton({Name = "Update Chroma", Callback = function()
+            loadstring(game:HttpGet("https://raw.githubusercontent.com/asteroidlordfr/Chroma/main/Source/Chroma.lua"))()
+        end})
+
         ScriptsTab:CreateButton({Name = "Infinite Yield", Callback = function() loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))() end})
         ScriptsTab:CreateButton({Name = "Dex Explorer", Callback = function() loadstring(game:HttpGet("https://raw.githubusercontent.com/asteroidlordfr/Chroma/main/Scripts/Dex.lua"))() end})
     end
