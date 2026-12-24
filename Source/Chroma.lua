@@ -28,16 +28,22 @@ local function loadModule(moduleName)
         return game:HttpGet(url)
     end)
     if not success or not result then
+        warn("[Chroma] fetch failed on ", moduleName, result)
         return nil
+    end
+    if result:find("getCharacter", 1, true) then
+        warn("[Chroma] warning, fetchedd", moduleName, "still contains getCharacter")
     end
     local func = loadstring(result)
     if not func then
+        warn("[Chroma] loadstring failed!!", moduleName)
         return nil
     end
     local ok, module = pcall(func)
     if ok then
         return module
     end
+    warn("[Chroma] module exec failed for ", moduleName, module)
     return nil
 end
 
