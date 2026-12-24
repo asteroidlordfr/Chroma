@@ -1,6 +1,6 @@
 --[[
 
-© Chroma, 2026
+© Chroma, 2027
 Yet another Universal script for Roblox.
 
 Fully open-sourced, and free forever.
