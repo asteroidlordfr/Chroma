@@ -82,7 +82,6 @@ local Modules = {
 }
 
 local ModuleOrder = {
-    "Script",
     "Movement",
     "Visuals",
     "Client",
@@ -90,6 +89,7 @@ local ModuleOrder = {
     "Combat",
     "Game",
     "OP",
+    "Script"
 }
 
 local Window = Library:CreateWindow({
