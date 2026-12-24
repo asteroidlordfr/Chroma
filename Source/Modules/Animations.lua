@@ -19,7 +19,7 @@ return {
         AnimTab:CreateToggle({
             Name = "Jerk Off", CurrentValue = false,
             Callback = function(stateVal)
-                local char = Core.Utils.getCharacter()
+                local char = Core.LocalPlayer.Character
                 local humanoid = char and char:FindFirstChildWhichIsA("Humanoid")
                 local backpack = Core.LocalPlayer:FindFirstChildWhichIsA("Backpack")
                 if not humanoid or not backpack then return end
