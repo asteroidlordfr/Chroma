@@ -61,32 +61,6 @@ return {
         MovementTab:CreateSection("Player")
         
         MovementTab:CreateToggle({
-            Name = "Platforms (F)", CurrentValue = false,
-            Callback = function(enabled)
-                local connection
-                if enabled then
-                    connection = Core.UserInputService.InputBegan:Connect(function(input, gpe)
-                        if gpe then return end
-                        if input.KeyCode == Enum.KeyCode.F then
-                            local char = getChar()
-                            local root = getRoot(char)
-                            if root then
-                                local part = Instance.new("Part")
-                                part.Anchored = true
-                                part.Size = Vector3.new(6, 1, 6)
-                                part.Position = root.Position - Vector3.new(0, 3, 0)
-                                part.Color = Color3.new(0, 0, 0)
-                                part.Material = Enum.Material.SmoothPlastic
-                                part.Parent = Core.workspace
-                                task.delay(3, function() if part then part:Destroy() end end)
-                            end
-                        end
-                    end)
-                elseif connection then connection:Disconnect() end
-            end
-        })
-        
-        MovementTab:CreateToggle({
             Name = "Noclip", CurrentValue = false,
             Callback = function(enabled)
                 if enabled then
@@ -121,27 +95,9 @@ return {
                 end
             end
         end)
-        
-        MovementTab:CreateToggle({
-            Name = "Low Gravity", CurrentValue = false,
-            Callback = function(stateVal)
-                local char = getChar()
-                local humanoid = getHum(char)
-                if stateVal then
-                    if humanoid then
-                        state.oldgrav = Core.workspace.Gravity
-                        Core.workspace.Gravity = 0
-                    end
-                else
-                    if humanoid then
-                        Core.workspace.Gravity = state.oldgrav
-                    end
-                end
-            end
-        })
 
         MovementTab:CreateToggle({
-            Name = "Weird Gravity", CurrentValue = false,
+            Name = "Low Gravity", CurrentValue = false,
             Callback = function(stateVal)
                 local char = getChar()
                 local humanoid = getHum(char)
@@ -159,7 +115,7 @@ return {
         })
         
         MovementTab:CreateToggle({
-            Name = "Infinite Jump", CurrentValue = false,
+            Name = "Air Jump", CurrentValue = false,
             Callback = function(enabled)
                 if enabled then
                     state.infJumpConn = Core.UserInputService.JumpRequest:Connect(function()
@@ -291,7 +247,7 @@ return {
         })
 
         MovementTab:CreateToggle({
-            Name = "Swim", CurrentValue = false,
+            Name = "Air Swim", CurrentValue = false,
             Callback = function(enabled)
                 if enabled then
                     if state.swimConn then state.swimConn:Disconnect() end
@@ -345,7 +301,7 @@ return {
         })
 
         MovementTab:CreateToggle({
-            Name = "BHop", CurrentValue = false,
+            Name = "Bunny Hop", CurrentValue = false,
             Callback = function(enabled)
                 if enabled then
                     if state.bhopConn then state.bhopConn:Disconnect() end
