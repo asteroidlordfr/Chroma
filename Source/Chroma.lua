@@ -70,6 +70,16 @@ function Core.Utils.getCharacter()
     return Core.LocalPlayer.Character or Core.LocalPlayer.CharacterAdded:Wait()
 end
 
+function Core.Utils.getRootPart(character)
+    if not character then return nil end
+    return character:FindFirstChild("HumanoidRootPart") or character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso")
+end
+
+function Core.Utils.hasCharacter()
+    local char = Core.LocalPlayer.Character
+    return char and char.Parent ~= nil
+end
+
 local Modules = {
     Movement = loadModule("Movement"),
     Visuals = loadModule("Visuals"),
