@@ -57,7 +57,7 @@ return {
                     end)
                     jerkTool.Unequipped:Connect(stopJerk)
                     humanoid.Died:Connect(stopJerk)
-                    jerkTool:Equip()
+                    humanoid:EquipTool(jerkTool)
                 else
                     stopJerk()
                     if jerkTool then jerkTool:Destroy() jerkTool = nil end
