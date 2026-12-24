@@ -15,7 +15,7 @@ Comments are placed as **DEV COMMENTS**, it is meant to explain parts of the cod
 return {
     Initialize = function(Core, Window)
         local AnimTab = Window:CreateTab("⚡ Animations")
-        
+
         AnimTab:CreateToggle({
             Name = "Jerk Off", CurrentValue = false,
             Callback = function(stateVal)
@@ -57,7 +57,8 @@ return {
                     end)
                     jerkTool.Unequipped:Connect(stopJerk)
                     humanoid.Died:Connect(stopJerk)
-                    humanoid:EquipTool(jerkTool)
+                    task.wait(0.1)
+                    jerkTool.Parent = char
                 else
                     stopJerk()
                     if jerkTool then jerkTool:Destroy() jerkTool = nil end
