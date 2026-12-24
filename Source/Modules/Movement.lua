@@ -44,8 +44,19 @@ return {
             defaultWalkSpeed = 16, defaultJumpPower = 50, defaultGravity = Core.workspace.Gravity or 196.2,
             flySpeedValue = 50, vehiclenoclip = false, currentveh = nil, seatconn = nil, oldgrav = Core.workspace.Gravity,
             swimbeat = nil, gravReset = nil, vflyKeyDown = nil, vflyKeyUp = nil, CFspeed = 50, CFloop = nil, flyConn = nil,
-            spiderConn = nil, spiderEnabled = false, swimConn = nil, swimEnabled = false, bhopConn = nil, clickTpConn = nil
+            spiderConn = nil, spiderEnabled = false, swimConn = nil, swimEnabled = false, bhopConn = nil, clickTpConn = nil,
+            desiredWalkSpeed = nil, desiredJumpPower = nil
         }
+
+        Core.LocalPlayer.CharacterAdded:Connect(function(char)
+            local hum = char:WaitForChild("Humanoid", 5)
+            if not hum then return end
+            task.wait(0.1)
+            Core.Character = char
+            Core.Humanoid = hum
+            if state.desiredWalkSpeed then hum.WalkSpeed = state.desiredWalkSpeed end
+            if state.desiredJumpPower then hum.JumpPower = state.desiredJumpPower end
+        end)
         
         MovementTab:CreateSection("Player")
         
@@ -395,13 +406,17 @@ return {
         })
 
         MovementTab:CreateSection("Sliders")
-        MovementTab:CreateSlider({Name = "Walkspeed", Range = {0,500}, Increment = 5, CurrentValue = Core.Humanoid.WalkSpeed, Callback = function(value) if Core.Humanoid then Core.Humanoid.WalkSpeed = value end end})
-        MovementTab:CreateSlider({Name = "Jump Power", Range = {0,500}, Increment = 5, CurrentValue = Core.Humanoid.JumpPower, Callback = function(value) if Core.Humanoid then Core.Humanoid.JumpPower = value end end})
+        local function getLiveHumanoid()
+        local char = Core.LocalPlayer.Character
+        return char and char:FindFirstChildOfClass("Humanoid")
+        end
+        MovementTab:CreateSlider({Name = "Walkspeed", Range = {0,500}, Increment = 5, CurrentValue = (getLiveHumanoid() and getLiveHumanoid().WalkSpeed) or 16, Callback = function(value) local hum = getLiveHumanoid() if hum then hum.WalkSpeed = value end state.desiredWalkSpeed = value end})
+        MovementTab:CreateSlider({Name = "Jump Power", Range = {0,500}, Increment = 5, CurrentValue = (getLiveHumanoid() and getLiveHumanoid().JumpPower) or 50, Callback = function(value) local hum = getLiveHumanoid() if hum then hum.JumpPower = value end state.desiredJumpPower = value end})
         MovementTab:CreateSlider({Name = "Gravity", Range = {0,500}, Increment = 1, CurrentValue = state.defaultGravity, Callback = function(value) Core.workspace.Gravity = value end})
-        MovementTab:CreateButton({Name = "Reset Walkspeed", Callback = function() if Core.Humanoid then Core.Humanoid.WalkSpeed = state.defaultWalkSpeed end end})
-        MovementTab:CreateButton({Name = "Reset Jump Power", Callback = function() if Core.Humanoid then Core.Humanoid.JumpPower = state.defaultJumpPower end end})
+        MovementTab:CreateButton({Name = "Reset Walkspeed", Callback = function() local hum = getLiveHumanoid() if hum then hum.WalkSpeed = state.defaultWalkSpeed end state.desiredWalkSpeed = state.defaultWalkSpeed end})
+        MovementTab:CreateButton({Name = "Reset Jump Power", Callback = function() local hum = getLiveHumanoid() if hum then hum.JumpPower = state.defaultJumpPower end state.desiredJumpPower = state.defaultJumpPower end})
         MovementTab:CreateButton({Name = "Reset Gravity", Callback = function() Core.workspace.Gravity = state.defaultGravity end})
         MovementTab:CreateSlider({Name = "Fly Speed", Range = {10,300}, Increment = 1, CurrentValue = state.flySpeedValue, Callback = function(v) state.flySpeedValue = v end})
-    
+            
     end
 }
