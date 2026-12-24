@@ -12,13 +12,65 @@ Comments are placed as **DEV COMMENTS**, it is meant to explain parts of the cod
 
 --]]
 
-if debugX then
-	warn('Initialising yogurt')
+--[[
+
+	YOGURT Interface Suite
+	by Sirius
+
+	shlex  | Designing + Programming
+	iRay   | Programming
+	Max    | Programming
+	Damian | Programming
+
+]]
+
+-- Read first, so secure mode covers YOGURT's output from its first line.
+local secureMode = false
+if getgenv then
+	local ok, result = pcall(function() return getgenv().YOGURT_SECURE end)
+	if ok and result then secureMode = true end
 end
+
+-- YOGURT's own console output goes through these locals. Under secure mode they are silent.
+-- They are never assigned as globals: in an executor those are shared with every other script.
+local warn, print, error, assert = warn, print, error, assert
+if secureMode then
+	local rawError = error
+	local rawAssert = assert
+	warn = function(...) end
+	print = function(...) end
+	error = function(_, level) rawError("", level) end
+	assert = function(v, ...) return rawAssert(v) end
+end
+
+if debugX then
+	warn('Initialising YOGURT')
+end
+
+
 
 local function getService(name)
 	local service = game:GetService(name)
 	return if cloneref then cloneref(service) else service
+end
+
+-- Remote modules are fetched from a fixed commit rather than a branch, so what runs is exactly what
+-- was reviewed and a push to a branch can't change it under every running script. Bump this to
+-- ship a new version of one of them.
+local YOGURT_COMMIT = "93a15484026fa46151d5ad9003c734fcff9303f3" -- SiriusSoftwareLtd/YOGURT: icons.lua, sia.lua, scriptsearch.lua
+local YOGURT_RAW = "https://raw.githubusercontent.com/SiriusSoftwareLtd/YOGURT/" .. YOGURT_COMMIT .. "/"
+
+-- Services
+local UserInputService = getService("UserInputService")
+local TweenService = getService("TweenService")
+local Players = getService("Players")
+local CoreGui = getService("CoreGui")
+
+-- Some executors have no task.cancel. Without it the thread is left to finish on its own.
+local function cancelThread(thread: thread)
+	if task.cancel then
+		pcall(task.cancel, thread)
+	end
 end
 
 -- Loads and executes a function hosted on a remote URL. Cancels the request if the requested URL takes too long to respond.
@@ -50,8 +102,8 @@ local function loadWithTimeout(url: string, timeout: number?): ...any
 
 	local timeoutThread = task.delay(timeout, function()
 		if not requestCompleted then
-			warn(`Request for {url} timed out after {timeout} seconds`)
-			task.cancel(requestThread)
+			warn("Request for " .. url .. " timed out after " .. tostring(timeout) .. " seconds")
+			cancelThread(requestThread)
 			result = "Request timed out"
 			requestCompleted = true
 		end
@@ -63,50 +115,84 @@ local function loadWithTimeout(url: string, timeout: number?): ...any
 	end
 	-- Cancel timeout thread if still running when request completes
 	if coroutine.status(timeoutThread) ~= "dead" then
-		task.cancel(timeoutThread)
+		cancelThread(timeoutThread)
 	end
 	if not success then
-		warn(`Failed to process {url}: {result}`)
+		warn("Failed to process " .. tostring(url) .. ": " .. tostring(result))
 	end
 	return if success then result else nil
 end
 
-local requestsDisabled = true --getgenv and getgenv().DISABLE_yogurt_REQUESTS
-local InterfaceBuild = '3K3W'
-local Release = "Build 1.68"
-local yogurtFolder = "yogurt"
-local ConfigurationFolder = yogurtFolder.."/Configurations"
+local requestsDisabled = false
+local analyticsOptOut = false -- the player set getgenv().YOGURT_ANALYTICS = false
+local customAssetId = nil
+if getgenv then
+	local ok, result = pcall(function() return getgenv().DISABLE_YOGURT_REQUESTS end)
+	if ok and result then requestsDisabled = true end
+	local ok2, result2 = pcall(function() return getgenv().YOGURT_ASSET_ID end)
+	if ok2 and type(result2) == "number" then customAssetId = result2 end
+	local ok3, result3 = pcall(function() return getgenv().YOGURT_ANALYTICS end)
+	if ok3 and result3 == false then analyticsOptOut = true end
+end
+
+local secureWarnings = {}
+local customAssets = {}
+
+local YOGURTLibrary -- assigned below; secureNotify waits for it
+
+local function secureNotify(wType, title, content)
+	if secureWarnings[wType] then return end
+	secureWarnings[wType] = true
+	task.spawn(function()
+		while not YOGURTLibrary or not YOGURTLibrary.Notify do task.wait(0.5) end
+		YOGURTLibrary:Notify({
+			Title = title,
+			Content = content,
+			Duration = 8,
+		})
+	end)
+end
+local InterfaceBuild = 'UU2NX'
+local Release = "Build 1.767"
+local YOGURTFolder = "YOGURT"
+local ConfigurationFolder = YOGURTFolder.."/Configurations"
 local ConfigurationExtension = ".rfld"
 local settingsTable = {
 	General = {
 		-- if needs be in order just make getSetting(name)
-		yogurtOpen = {Type = 'bind', Value = 'K', Name = 'yogurt Keybind'},
+		YOGURTOpen = {Type = 'bind', Value = 'K', Name = 'YOGURT Keybind'},
 		-- buildwarnings
-		-- yogurtprompts
+		-- YOGURTprompts
 
 	},
 	System = {
-		usageAnalytics = {Type = 'toggle', Value = true, Name = 'Anonymised Analytics'},
+		usageAnalytics = {
+			Type = 'toggle',
+			Value = true,
+			Name = 'Usage analytics',
+			Description = 'Sends anonymous counts of which parts of this window are used. Never your name, what you type or your messages. sirius.menu/privacy',
+		},
 	}
 }
 
 -- Settings that have been overridden by the developer. These will not be saved to the user's configuration file
 -- Overridden settings always take precedence over settings in the configuration file, and are cleared if the user changes the setting in the UI
-local overriddenSettings: { [string]: any } = {} -- For example, overriddenSettings["System.yogurtOpen"] = "J"
+local overriddenSettings: { [string]: any } = {} -- For example, overriddenSettings["System.YOGURTOpen"] = "J"
 local function overrideSetting(category: string, name: string, value: any)
-	overriddenSettings[`{category}.{name}`] = value
+	overriddenSettings[category .. "." .. name] = value
 end
 
 local function getSetting(category: string, name: string): any
-	if overriddenSettings[`{category}.{name}`] ~= nil then
-		return overriddenSettings[`{category}.{name}`]
+	if overriddenSettings[category .. "." .. name] ~= nil then
+		return overriddenSettings[category .. "." .. name]
 	elseif settingsTable[category][name] ~= nil then
 		return settingsTable[category][name].Value
 	end
 end
 
--- If requests/analytics have been disabled by developer, set the user-facing setting to false as well
-if requestsDisabled then
+-- If requests/analytics have been disabled by the developer or the player, set the user-facing
+-- setting to false as well
+if requestsDisabled or analyticsOptOut then
 	overrideSetting("System", "usageAnalytics", false)
 end
 
@@ -118,75 +204,119 @@ local useStudio = RunService:IsStudio() or false
 
 local settingsCreated = false
 local settingsInitialized = false -- Whether the UI elements in the settings page have been set to the proper values
-local cachedSettings
-local prompt = useStudio and require(script.Parent.prompt) or loadWithTimeout('https://raw.githubusercontent.com/SiriusSoftwareLtd/Sirius/refs/heads/request/prompt.lua')
 local requestFunc = (syn and syn.request) or (fluxus and fluxus.request) or (http and http.request) or http_request or request
 
--- Validate prompt loaded correctly
-if not prompt and not useStudio then
-	warn("Failed to load prompt library, using fallback")
-	prompt = {
-		create = function() end -- No-op fallback
-	}
+
+-- The function below provides a safe alternative for calling error-prone functions
+-- Especially useful for filesystem function (writefile, makefolder, etc.)
+local function callSafely(func, ...)
+	if func then
+		local success, result = pcall(func, ...)
+		if not success then
+			warn("YOGURT | Function failed with error: ", result)
+			return false
+		else
+			return result
+		end
+	end
 end
 
+-- Ensures a folder exists by creating it if needed
+local function ensureFolder(folderPath)
+	if isfolder and not callSafely(isfolder, folderPath) then
+		callSafely(makefolder, folderPath)
+	end
+end
 
+-- Folder and file names a hub supplies go into paths under the executor's workspace, so they can't
+-- be allowed to climb out of it. Removing a character can expose a new "..", so ".:./" is cleaned
+-- of the character first and the dots after, repeating until nothing changes.
+local function stripTraversal(text: string): string
+	local previous
+	repeat
+		previous = text
+		text = string.gsub(text, "%.%.", "")
+	until text == previous
+	return text
+end
+
+-- Keeps "/" so a hub can still nest its folder, but never a leading one, a drive letter or "..".
+local function sanitizeFolderName(value: any): string
+	local text = string.gsub(string.gsub(tostring(value), "\\", "/"), "[:%c]", "")
+	text = string.gsub(stripTraversal(text), "/+", "/")
+	return (string.gsub(text, "^/+", ""))
+end
+
+-- A single file name: no slashes of either kind, control characters or "..".
+local function sanitizeFileName(value: any): string
+	local text = string.gsub(tostring(value), "[/\\%c]", "")
+	return stripTraversal(text)
+end
 
 local function loadSettings()
 	local file = nil
 
 	local success, result =	pcall(function()
-		task.spawn(function()
-			if isfolder and isfolder(yogurtFolder) then
-				if isfile and isfile(yogurtFolder..'/settings'..ConfigurationExtension) then
-					file = readfile(yogurtFolder..'/settings'..ConfigurationExtension)
-				end
+		if callSafely(isfolder, YOGURTFolder) then
+			if callSafely(isfile, YOGURTFolder..'/settings'..ConfigurationExtension) then
+				file = callSafely(readfile, YOGURTFolder..'/settings'..ConfigurationExtension)
 			end
+		end
 
-			-- for debug in studio
-			if useStudio then
-				file = [[
-		{"General":{"yogurtOpen":{"Value":"K","Type":"bind","Name":"yogurt Keybind","Element":{"HoldToInteract":false,"Ext":true,"Name":"yogurt Keybind","Set":null,"CallOnChange":true,"Callback":null,"CurrentKeybind":"K"}}},"System":{"usageAnalytics":{"Value":false,"Type":"toggle","Name":"Anonymised Analytics","Element":{"Ext":true,"Name":"Anonymised Analytics","Set":null,"CurrentValue":false,"Callback":null}}}}
-	]]
-			end
+		-- for debug in studio
+		if useStudio then
+			file = [[
+	{"General":{"YOGURTOpen":{"Value":"K","Type":"bind","Name":"YOGURT Keybind","Element":{"HoldToInteract":false,"Ext":true,"Name":"YOGURT Keybind","Set":null,"CallOnChange":true,"Callback":null,"CurrentKeybind":"K"}}},"System":{"usageAnalytics":{"Value":false,"Type":"toggle","Name":"Usage analytics","Element":{"Ext":true,"Name":"Usage analytics","Set":null,"CurrentValue":false,"Callback":null}}}}
+]]
+		end
 
-
-			if file then
-				local success, decodedFile = pcall(function() return HttpService:JSONDecode(file) end)
-				if success then
-					file = decodedFile
-				else
-					file = {}
-				end
+		if file then
+			local decodeSuccess, decodedFile = pcall(function() return HttpService:JSONDecode(file) end)
+			if decodeSuccess then
+				file = decodedFile
 			else
 				file = {}
 			end
+		else
+			file = {}
+		end
 
 
-			if not settingsCreated then 
-				cachedSettings = file
-				return
-			end
+		if not settingsCreated then
+			return
+		end
 
-			if file ~= {} then
-				for categoryName, settingCategory in pairs(settingsTable) do
-					if file[categoryName] then
-						for settingName, setting in pairs(settingCategory) do
-							if file[categoryName][settingName] then
-								setting.Value = file[categoryName][settingName].Value
-								setting.Element:Set(getSetting(categoryName, settingName))
-							end
-						end
+		-- Check if settings file has any entries
+		if next(file) ~= nil then
+			-- If it does, apply them
+			for categoryName, categoryTable in file do
+				for settingName, setting in categoryTable do
+					local default = settingsTable[categoryName] and settingsTable[categoryName][settingName]
+					if not default then continue end -- ignore keys not in settingsTable (old/renamed settings)
+					local settingType = typeof(default.Value)
+					-- Make sure setting has the correct type
+					if not (settingType == typeof(setting.Value)) then
+						warn("YOGURT | Error parsing settings file. '"..settingName.."' must be a "..settingType)
+						continue
 					end
+					default.Value = setting.Value
 				end
 			end
-			settingsInitialized = true
-		end)
+		end
+		-- Apply the actual setting value to UI elements
+		for categoryName, categoryTable in settingsTable do
+			for settingName, setting in categoryTable do
+				if setting.Element then
+					setting.Element:Set(getSetting(categoryName, settingName))
+				end
+			end
+		end
+		settingsInitialized = true
 	end)
 
 	if not success then 
 		if writefile then
-			warn('yogurt had an issue accessing configuration saving capability.')
+			warn('YOGURT had an issue accessing configuration saving capability.')
 		end
 	end
 end
@@ -201,71 +331,134 @@ if debugX then
 	warn('Settings Loaded')
 end
 
-local analyticsLib
-local sendReport = function(ev_n, sc_n) warn("Failed to load report function") end
-if not requestsDisabled then
-	if debugX then
-		warn('Querying Settings for Reporter Information')
-	end	
-	analyticsLib = loadWithTimeout("https://analytics.sirius.menu/script")
-	if not analyticsLib then
-		warn("Failed to load analytics reporter")
-		analyticsLib = nil
-	elseif analyticsLib and type(analyticsLib.load) == "function" then
-		analyticsLib:load()
-	else
-		warn("Analytics library loaded but missing load function")
-		analyticsLib = nil
-	end
-	sendReport = function(ev_n, sc_n)
-		if not (type(analyticsLib) == "table" and type(analyticsLib.isLoaded) == "function" and analyticsLib:isLoaded()) then
-			warn("Analytics library not loaded")
-			return
-		end
-		if useStudio then
-			print('Sending Analytics')
-		else
-			if debugX then warn('Reporting Analytics') end
-			analyticsLib:report(
-				{
-					["name"] = ev_n,
-					["script"] = {["name"] = sc_n, ["version"] = Release}
-				},
-				{
-					["version"] = InterfaceBuild
-				}
-			)
-			if debugX then warn('Finished Report') end
-		end
-	end
-	if cachedSettings and (#cachedSettings == 0 or (cachedSettings.System and cachedSettings.System.usageAnalytics and cachedSettings.System.usageAnalytics.Value)) then
-		sendReport("execution", "yogurt")
-	elseif not cachedSettings then
-		sendReport("execution", "yogurt")
+-- SIA (sia.lua) counts which parts of a window players use. It is fetched at the
+-- pinned commit, and only once usage analytics are allowed. It starts as a window is
+-- created, before the key system and the settings page, so until the settings page has applied
+-- the saved file, the file itself is read for an opt-out.
+local SIA_TOKEN = "sia_YOGURT_bd0f30653a58a75bac2987e3"
+
+local sia = nil
+local siaState = "off" -- "loading" while sia.lua is fetched, then "on"
+local siaQueue = {} -- calls made while it loads, run in order once it has
+local siaElements = {} -- every element made, registered whenever the client starts
+local siaScript = nil -- the window's script details, kept for a restart from settings
+local siaLoads = 0 -- counts starts, so a load the player cancelled and restarted gives way
+
+local function savedAnalyticsChoice(): boolean?
+	local ok, value = pcall(function()
+		local path = YOGURTFolder .. "/settings" .. ConfigurationExtension
+		if not (isfile and readfile and isfile(path)) then return nil end
+		return HttpService:JSONDecode(readfile(path)).System.usageAnalytics.Value
+	end)
+	return if ok and type(value) == "boolean" then value else nil
+end
+
+local function siaAllowed(): boolean
+	if requestsDisabled or analyticsOptOut or useStudio then return false end
+	if not getSetting("System", "usageAnalytics") then return false end
+	return settingsInitialized or savedAnalyticsChoice() ~= false
+end
+
+-- Runs fn(client) now, after the client loads, or not at all when SIA is off.
+local function siaRun(fn: (any) -> ())
+	if siaState == "on" and sia then
+		pcall(fn, sia)
+	elseif siaState == "loading" and #siaQueue < 500 then
+		table.insert(siaQueue, fn)
 	end
 end
 
-local promptUser = 2
+local function siaId(client: any, handle: any): string?
+	handle.id = handle.id or client:element(handle.kind, handle.name, handle.tab)
+	return handle.id
+end
 
-if promptUser == 1 and prompt and type(prompt.create) == "function" then
-	prompt.create(
-		'Be cautious when running scripts',
-	    [[Please be careful when running scripts from unknown developers. This script has already been ran.
-
-<font transparency='0.3'>Some scripts may steal your items or in-game goods.</font>]],
-		'Okay',
-		'',
-		function()
-
+local function siaStart(info: { name: string?, id: any?, token: any?, theme: string? })
+	siaScript = info
+	if siaState ~= "off" or not siaAllowed() then return end
+	siaState = "loading"
+	siaLoads += 1
+	local load = siaLoads
+	task.spawn(function()
+		local client = nil
+		local fetched, source = pcall((game :: any).HttpGet, game, YOGURT_RAW .. "sia.lua")
+		if fetched and type(source) == "string" and #source > 0 then
+			pcall(function()
+				local SIA = (loadstring(source) :: any)()
+				client = SIA.new({ token = SIA_TOKEN, lib = "gen1", libVersion = Release, script = info, theme = info.theme, notify = function(d) pcall(function() YOGURTLibrary:Notify(d) end) end })
+			end)
 		end
-	)
+		-- the player may have turned it off while it loaded
+		if load ~= siaLoads then return end
+		if not client or siaState ~= "loading" then
+			siaState, siaQueue = "off", {}
+			return
+		end
+		sia, siaState = client, "on"
+		for _, handle in siaElements do
+			pcall(function()
+				local id = siaId(client, handle)
+				if handle.value then client:state(id, handle.value) end
+			end)
+		end
+		local queued = siaQueue
+		siaQueue = {}
+		for _, fn in queued do
+			pcall(fn, client)
+		end
+	end)
+end
+
+local function siaStop()
+	if sia then pcall(sia.disable, sia) end
+	sia, siaState, siaQueue = nil, "off", {}
+end
+
+local siaCurrentTab = nil -- the tab on show, whose elements count as seen as they're made
+
+-- An element's handle, for siaUsed, siaSetState and siaError. The settings page is tab 0,
+-- which is YOGURT's, not the script's. Labels stay on this side: the client sends a category
+-- worked out from them.
+local function siaElement(kind: string, name: any, tab: number?): any
+	-- The YOGURT Settings page (no tab number) is tab 0: SIA keeps it apart from the script's tabs.
+	tab = tab or 0
+	local handle = { kind = kind, name = tostring(name), tab = tab }
+	table.insert(siaElements, handle)
+	siaRun(function(client)
+		siaId(client, handle)
+		if tab == siaCurrentTab then client:tab(tab) end
+	end)
+	return handle
+end
+
+-- A player used the element. value is 0..1 where the element has one.
+local function siaUsed(handle: any, action: string, value: number?)
+	if not handle then return end
+	siaRun(function(client) client:used(siaId(client, handle), action, value) end)
+end
+
+-- The element's value, from the player or the script: toggles 1 or 0, sliders 0..1.
+local function siaSetState(handle: any, value: number)
+	if not handle then return end
+	handle.value = value -- for a client that starts later
+	siaRun(function(client) client:state(siaId(client, handle), value) end)
+end
+
+local function siaError(handle: any)
+	if not handle then return end
+	siaRun(function(client) client:error(siaId(client, handle)) end)
+end
+
+local function siaCall(method: string, ...: any)
+	local args = table.pack(...)
+	siaRun(function(client) client[method](client, table.unpack(args, 1, args.n)) end)
 end
 
 if debugX then
 	warn('Moving on to continue initialisation')
 end
 
-local yogurtLibrary = {
+YOGURTLibrary = {
 	Flags = {},
 	Theme = {
 		Default = {
@@ -648,23 +841,21 @@ local yogurtLibrary = {
 }
 
 
--- Services
-local UserInputService = getService("UserInputService")
-local TweenService = getService("TweenService")
-local Players = getService("Players")
-local CoreGui = getService("CoreGui")
+
 
 -- Interface Management
 
-local yogurt = useStudio and script.Parent:FindFirstChild('yogurt') or game:GetObjects("rbxassetid://10804731440")[1]
+local YOGURTAssetId = customAssetId or 10804731440
+local YOGURT = useStudio and script.Parent:FindFirstChild('YOGURT') or game:GetObjects("rbxassetid://"..YOGURTAssetId)[1]
 local buildAttempts = 0
 local correctBuild = false
 local warned
 local globalLoaded
-local yogurtDestroyed = false -- True when yogurtLibrary:Destroy() is called
+local savedValues -- flag values as last read from or written to the configuration file
+local YOGURTDestroyed = false -- True when YOGURTLibrary:Destroy() is called
 
 repeat
-	if yogurt:FindFirstChild('Build') and yogurt.Build.Value == InterfaceBuild then
+	if YOGURT:FindFirstChild('Build') and YOGURT.Build.Value == InterfaceBuild then
 		correctBuild = true
 		break
 	end
@@ -672,54 +863,212 @@ repeat
 	correctBuild = false
 
 	if not warned then
-		warn('yogurt | Build Mismatch')
-		print('yogurt may encounter issues as you are running an incompatible interface version ('.. ((yogurt:FindFirstChild('Build') and yogurt.Build.Value) or 'No Build') ..').\n\nThis version of yogurt is intended for interface build '..InterfaceBuild..'.')
+		warn('YOGURT | Build Mismatch')
+		print('YOGURT may encounter issues as you are running an incompatible interface version ('.. ((YOGURT:FindFirstChild('Build') and YOGURT.Build.Value) or 'No Build') ..').\n\nThis version of YOGURT is intended for interface build '..InterfaceBuild..'.')
 		warned = true
 	end
 
-	toDestroy, yogurt = yogurt, useStudio and script.Parent:FindFirstChild('yogurt') or game:GetObjects("rbxassetid://10804731440")[1]
+	local toDestroy
+	toDestroy, YOGURT = YOGURT, useStudio and script.Parent:FindFirstChild('YOGURT') or game:GetObjects("rbxassetid://"..YOGURTAssetId)[1]
 	if toDestroy and not useStudio then toDestroy:Destroy() end
 
 	buildAttempts = buildAttempts + 1
 until buildAttempts >= 2
 
-yogurt.Enabled = false
+YOGURT.Enabled = false
 
 if gethui then
-	yogurt.Parent = gethui()
+	YOGURT.Parent = gethui()
 elseif syn and syn.protect_gui then 
-	syn.protect_gui(yogurt)
-	yogurt.Parent = CoreGui
+	syn.protect_gui(YOGURT)
+	YOGURT.Parent = CoreGui
 elseif not useStudio and CoreGui:FindFirstChild("RobloxGui") then
-	yogurt.Parent = CoreGui:FindFirstChild("RobloxGui")
+	YOGURT.Parent = CoreGui:FindFirstChild("RobloxGui")
 elseif not useStudio then
-	yogurt.Parent = CoreGui
+	YOGURT.Parent = CoreGui
 end
 
-if gethui then
-	for _, Interface in ipairs(gethui():GetChildren()) do
-		if Interface.Name == yogurt.Name and Interface ~= yogurt then
-			Interface.Enabled = false
-			Interface.Name = "yogurt-Old"
-		end
+-- Running a script again loads a second copy of YOGURT. The copy it replaces is torn down through
+-- this event, which calls its Destroy: that removes its interface and disconnects its input
+-- listeners, which would otherwise keep answering hotkeys for a window nobody can see. Builds
+-- before 1.753 have no event, so those are only hidden and renamed, as before.
+local TEARDOWN_EVENT = "YOGURTTeardown"
+
+local function retireInterface(Interface: any)
+	Interface.Enabled = false
+	Interface.Name = "YOGURT-Old"
+	local teardown = Interface:FindFirstChild(TEARDOWN_EVENT)
+	if teardown and teardown:IsA("BindableEvent") then
+		pcall(function()
+			teardown:Fire()
+		end)
 	end
-elseif not useStudio then
-	for _, Interface in ipairs(CoreGui:GetChildren()) do
-		if Interface.Name == yogurt.Name and Interface ~= yogurt then
-			Interface.Enabled = false
-			Interface.Name = "yogurt-Old"
+end
+
+-- Search where this copy was put, which is not always CoreGui itself
+if not useStudio then
+	for _, Interface in ipairs(YOGURT.Parent:GetChildren()) do
+		if Interface.Name == YOGURT.Name and Interface ~= YOGURT then
+			retireInterface(Interface)
 		end
 	end
 end
 
+do
+	local teardown = Instance.new("BindableEvent")
+	teardown.Name = TEARDOWN_EVENT
+	teardown.Event:Connect(function()
+		if not YOGURTDestroyed and type(YOGURTLibrary.Destroy) == "function" then
+			YOGURTLibrary:Destroy()
+		end
+	end)
+	teardown.Parent = YOGURT
+end
+
+if secureMode and not customAssetId then
+	secureNotify("default_asset", "Secure Mode", "You are using the default YOGURT asset ID. Set YOGURT_ASSET_ID to a custom upload to avoid detection.")
+end
+
+do
+	local AssetPath = YOGURTFolder.."/Assets"
+	local AssetBaseURL = "https://github.com/SiriusSoftwareLtd/YOGURT/blob/main/assets/"
+
+	local assetFiles = {
+		["111263549366178"] = AssetBaseURL.."111263549366178.png?raw=true",
+		["77891951053543"] = AssetBaseURL.."77891951053543.png?raw=true",
+		["78137979054938"] = AssetBaseURL.."78137979054938.png?raw=true",
+		["80503127983237"] = AssetBaseURL.."80503127983237.png?raw=true",
+		["10137832201"] = AssetBaseURL.."10137832201.png?raw=true",
+		["10137941941"] = AssetBaseURL.."10137941941.png?raw=true",
+		["11036884234"] = AssetBaseURL.."11036884234.png?raw=true",
+		["11413591840"] = AssetBaseURL.."11413591840.png?raw=true",
+		["11745872910"] = AssetBaseURL.."11745872910.png?raw=true",
+		["18458939117"] = AssetBaseURL.."18458939117.png?raw=true",
+		["3259050989"] = AssetBaseURL.."3259050989.png?raw=true",
+		["3523728077"] = AssetBaseURL.."3523728077.png?raw=true",
+		["3602733521"] = AssetBaseURL.."3602733521.png?raw=true",
+		["IconChevronTopMedium"] = AssetBaseURL.."IconChevronTopMedium.png?raw=true",
+		["4483362458"] = AssetBaseURL.."4483362458.png?raw=true",
+		["5587865193"] = AssetBaseURL.."5587865193.png?raw=true",
+		["IconMagnifyingGlass2"] = AssetBaseURL.."IconMagnifyingGlass2.png?raw=true",
+		["IconScript"] = AssetBaseURL.."IconScript.png?raw=true",
+	}
+
+	-- Until a custom asset is loaded, use the asset id (nothing in secure mode).
+	-- Ids that are not numbers have no asset, so the interface keeps its own image.
+	for id, _ in assetFiles do
+		if secureMode then
+			customAssets[id] = ""
+		elseif tonumber(id) then
+			customAssets[id] = "rbxassetid://"..id
+		end
+	end
+
+	local hasCustomAsset = type(getcustomasset) == "function"
+	local hasFilesystem = type(writefile) == "function" and type(makefolder) == "function" and type(isfile) == "function" and type(isfolder) == "function"
+
+	if hasCustomAsset and hasFilesystem then
+		local ok, err = pcall(function()
+			ensureFolder(YOGURTFolder)
+			ensureFolder(AssetPath)
+
+			local function assetFile(id)
+				return AssetPath.."/"..id..".png"
+			end
+
+			local function isPng(data)
+				return type(data) == "string" and data:sub(1, 8) == "\137PNG\r\n\26\n"
+			end
+
+			local function isSaved(id)
+				if not isfile(assetFile(id)) then return false end
+				if type(readfile) ~= "function" then return true end
+				local read, data = pcall(readfile, assetFile(id))
+				return not read or isPng(data)
+			end
+
+			-- Download missing files at the same time, and wait 5 seconds at most.
+			-- A download that finishes later is used the next time the script runs.
+			local pending = 0
+			for id, url in assetFiles do
+				if not isSaved(id) then
+					pending += 1
+					task.spawn(function()
+						local sent, res = pcall(requestFunc, {Url = url, Method = "GET"})
+						if sent and type(res) == "table" and (res.StatusCode == nil or res.StatusCode == 200) and isPng(res.Body) then
+							pcall(writefile, assetFile(id), res.Body)
+						end
+						pending -= 1
+					end)
+				end
+			end
+
+			local started = os.clock()
+			while pending > 0 and os.clock() - started < 5 do
+				task.wait(0.1)
+			end
+
+			for id, _ in assetFiles do
+				if isSaved(id) then
+					local success, asset = pcall(getcustomasset, assetFile(id))
+					if success then
+						customAssets[id] = asset
+					else
+						warn("YOGURT | Failed to load custom asset: "..id.." - "..tostring(asset))
+					end
+				end
+			end
+		end)
+
+		if not ok then
+			warn("YOGURT | Failed to load custom assets: "..tostring(err))
+			secureNotify("asset_load_fail", "YOGURT", "Failed to load custom assets. UI images may not display correctly.")
+		end
+	elseif secureMode then
+		secureNotify("no_getcustomasset", "YOGURT", "Your executor does not support getcustomasset. Some UI images may not render correctly.")
+	end
+
+
+	local function setImage(object, id, wholeImage)
+		local image = customAssets[id]
+		if not image then return end
+		object.Image = image
+		if wholeImage then -- the interface's own image is part of a sprite sheet
+			object.ImageRectOffset = Vector2.new(0, 0)
+			object.ImageRectSize = Vector2.new(0, 0)
+		end
+	end
+
+	setImage(YOGURT.Main.Shadow.Image, "5587865193")
+	setImage(YOGURT.Main.Topbar.Hide, "10137832201")
+	setImage(YOGURT.Main.Topbar.ChangeSize, "10137941941")
+	setImage(YOGURT.Main.Topbar.Settings, "80503127983237")
+	setImage(YOGURT.Main.Topbar.Icon, "78137979054938")
+	setImage(YOGURT.Main.Topbar.Search, "IconMagnifyingGlass2", true)
+	setImage(YOGURT.Main.Elements.Template.Toggle.Switch.Shadow, "3602733521")
+	setImage(YOGURT.Main.Elements.Template.Slider.Main.Shadow, "3602733521")
+	setImage(YOGURT.Main.Elements.Template.Dropdown.Toggle, "IconChevronTopMedium", true)
+	setImage(YOGURT.Main.Elements.Template.Label.Icon, "11745872910")
+	setImage(YOGURT.Main.Elements.Template.ColorPicker.CPBackground.MainCP, "11413591840")
+	setImage(YOGURT.Main.Elements.Template.ColorPicker.CPBackground.MainCP.MainPoint, "3259050989")
+	setImage(YOGURT.Main.Elements.Template.ColorPicker.ColorSlider.SliderPoint, "3259050989")
+	setImage(YOGURT.Main.TabList.Template.Image, "4483362458")
+	setImage(YOGURT.Main.Search.Search, "18458939117")
+	setImage(YOGURT.Main.Search.Shadow, "5587865193")
+	setImage(YOGURT.Notifications.Template.Icon, "77891951053543")
+	setImage(YOGURT.Notifications.Template.Shadow, "3523728077")
+	setImage(YOGURT.Loading.Banner, "111263549366178")
+
+end -- custom asset block
 
 local minSize = Vector2.new(1024, 768)
 local useMobileSizing
 
-if yogurt.AbsoluteSize.X < minSize.X and yogurt.AbsoluteSize.Y < minSize.Y then
+if YOGURT.AbsoluteSize.X < minSize.X and YOGURT.AbsoluteSize.Y < minSize.Y then
 	useMobileSizing = true
 end
 
+local useMobilePrompt = false
 if UserInputService.TouchEnabled then
 	useMobilePrompt = true
 end
@@ -727,54 +1076,66 @@ end
 
 -- Object Variables
 
-local Main = yogurt.Main
-local MPrompt = yogurt:FindFirstChild('Prompt')
+local Main = YOGURT.Main
+local MPrompt = YOGURT:FindFirstChild('Prompt')
 local Topbar = Main.Topbar
 local Elements = Main.Elements
 local LoadingFrame = Main.LoadingFrame
 local TabList = Main.TabList
-local dragBar = yogurt:FindFirstChild('Drag')
+local dragBar = YOGURT:FindFirstChild('Drag')
 local dragInteract = dragBar and dragBar.Interact or nil
 local dragBarCosmetic = dragBar and dragBar.Drag or nil
 
 local dragOffset = 255
 local dragOffsetMobile = 150
 
-yogurt.DisplayOrder = 100
+YOGURT.DisplayOrder = 100
 LoadingFrame.Version.Text = Release
 
 -- Thanks to Latte Softworks for the Lucide integration for Roblox
-local Icons = useStudio and require(script.Parent.icons) or loadWithTimeout('https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/refs/heads/main/icons.lua')
+local Icons = useStudio and require(script.Parent.icons) or loadWithTimeout(YOGURT_RAW .. 'icons.lua')
 -- Variables
 
 local CFileName = nil
+local CLegacyFileName = nil -- the place-only file name configs had before Build 1.753, read as a fallback
 local CEnabled = false
 local Minimised = false
 local Hidden = false
 local Debounce = false
 local searchOpen = false
-local Notifications = yogurt.Notifications
+local Notifications = YOGURT.Notifications
+local keybindConnections = {} -- For storing keybind connections to disconnect when YOGURT is destroyed
 
-local SelectedTheme = yogurtLibrary.Theme.Default
+local SelectedTheme = YOGURTLibrary.Theme.Default
 
 local function ChangeTheme(Theme)
+	-- Resolve the theme before assigning it, so a bad name leaves the current theme in place
 	if typeof(Theme) == 'string' then
-		SelectedTheme = yogurtLibrary.Theme[Theme]
+		local found = YOGURTLibrary.Theme[Theme]
+		if type(found) ~= 'table' then
+			error("There is no theme named "..Theme)
+		end
+		SelectedTheme = found
 	elseif typeof(Theme) == 'table' then
-		SelectedTheme = Theme
+		local filled = table.clone(YOGURTLibrary.Theme.Default)
+		for key, value in pairs(Theme) do
+			filled[key] = value
+		end
+		SelectedTheme = filled
 	end
 
-	yogurt.Main.BackgroundColor3 = SelectedTheme.Background
-	yogurt.Main.Topbar.BackgroundColor3 = SelectedTheme.Topbar
-	yogurt.Main.Topbar.CornerRepair.BackgroundColor3 = SelectedTheme.Topbar
-	yogurt.Main.Shadow.Image.ImageColor3 = SelectedTheme.Shadow
+	YOGURT.Main.BackgroundColor3 = SelectedTheme.Background
+	YOGURT.Main.Topbar.BackgroundColor3 = SelectedTheme.Topbar
+	YOGURT.Main.Topbar.CornerRepair.BackgroundColor3 = SelectedTheme.Topbar
+	YOGURT.Main.Shadow.Image.ImageColor3 = SelectedTheme.Shadow
 
-	yogurt.Main.Topbar.ChangeSize.ImageColor3 = SelectedTheme.TextColor
-	yogurt.Main.Topbar.Hide.ImageColor3 = SelectedTheme.TextColor
-	yogurt.Main.Topbar.Search.ImageColor3 = SelectedTheme.TextColor
+	YOGURT.Main.Topbar.ChangeSize.ImageColor3 = SelectedTheme.TextColor
+	YOGURT.Main.Topbar.Hide.ImageColor3 = SelectedTheme.TextColor
+	YOGURT.Main.Topbar.Search.ImageColor3 = SelectedTheme.TextColor
+	if Topbar:FindFirstChild('RoScripts') then YOGURT.Main.Topbar.RoScripts.ImageColor3 = SelectedTheme.TextColor end
 	if Topbar:FindFirstChild('Settings') then
-		yogurt.Main.Topbar.Settings.ImageColor3 = SelectedTheme.TextColor
-		yogurt.Main.Topbar.Divider.BackgroundColor3 = SelectedTheme.ElementStroke
+		YOGURT.Main.Topbar.Settings.ImageColor3 = SelectedTheme.TextColor
+		YOGURT.Main.Topbar.Divider.BackgroundColor3 = SelectedTheme.ElementStroke
 	end
 
 	Main.Search.BackgroundColor3 = SelectedTheme.TextColor
@@ -787,7 +1148,7 @@ local function ChangeTheme(Theme)
 		Main.Notice.BackgroundColor3 = SelectedTheme.Background
 	end
 
-	for _, text in ipairs(yogurt:GetDescendants()) do
+	for _, text in ipairs(YOGURT:GetDescendants()) do
 		if text.Parent.Parent ~= Notifications then
 			if text:IsA('TextLabel') or text:IsA('TextBox') then text.TextColor3 = SelectedTheme.TextColor end
 		end
@@ -812,7 +1173,7 @@ local function getIcon(name : string): {id: number, imageRectSize: Vector2, imag
 	local sizedicons = Icons['48px']
 	local r = sizedicons[name]
 	if not r then
-		error(`Lucide Icons: Failed to find icon by the name of "{name}"`, 2)
+		error("Lucide Icons: Failed to find icon by the name of \"" .. name .. "\"", 2)
 	end
 
 	local rirs = r[2]
@@ -833,17 +1194,42 @@ local function getIcon(name : string): {id: number, imageRectSize: Vector2, imag
 
 	return asset
 end
--- Converts ID to asset URI. Returns rbxassetid://0 if ID is not a number
 local function getAssetUri(id: any): string
-	local assetUri = "rbxassetid://0" -- Default to empty image
+	local assetUri = ""
 	if type(id) == "number" then
 		assetUri = "rbxassetid://" .. id
 	elseif type(id) == "string" and not Icons then
-		warn("yogurt | Cannot use Lucide icons as icons library is not loaded")
+		warn("YOGURT | Cannot use Lucide icons as icons library is not loaded")
 	else
-		warn("yogurt | The icon argument must either be an icon ID (number) or a Lucide icon name (string)")
+		warn("YOGURT | The icon argument must either be an icon ID (number) or a Lucide icon name (string)")
 	end
 	return assetUri
+end
+
+local function isCustomAsset(value)
+	return type(value) == "string" and (string.find(value, "rbxasset://") == 1 or string.find(value, "rbxthumb://") == 1)
+end
+
+local function resolveIcon(icon)
+	if not icon or icon == 0 then
+		return "", nil, nil
+	end
+
+	if isCustomAsset(icon) then
+		return icon, nil, nil
+	end
+
+	if secureMode then
+		secureNotify("icon_blocked", "Secure Mode", "Element icons using asset IDs or Lucide names are blocked. Use getcustomasset() for icons to stay undetected.")
+		return "", nil, nil
+	end
+
+	if typeof(icon) == "string" and Icons then
+		local asset = getIcon(icon)
+		return "rbxassetid://" .. asset.id, asset.imageRectOffset, asset.imageRectSize
+	else
+		return getAssetUri(icon), nil, nil
+	end
 end
 
 local function makeDraggable(object, dragObject, enableTaptic, tapticOffset)
@@ -895,8 +1281,6 @@ local function makeDraggable(object, dragObject, enableTaptic, tapticOffset)
 		if inputType == "MouseButton1" or inputType == "Touch" then
 			dragging = false
 
-			connectFunctions()
-
 			if enableTaptic and not Hidden then
 				TweenService:Create(dragBarCosmetic, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.new(0, 100, 0, 4), BackgroundTransparency = 0.7}):Play()
 			end
@@ -933,36 +1317,50 @@ local function UnpackColor(Color)
 	return Color3.fromRGB(Color.R, Color.G, Color.B)
 end
 
+local function applySaved(Flag, FlagValue)
+	if Flag.Type == "ColorPicker" then
+		Flag:Set(UnpackColor(FlagValue))
+	elseif (Flag.CurrentValue or Flag.CurrentKeybind or Flag.CurrentOption or Flag.Color) ~= FlagValue then
+		Flag:Set(FlagValue)
+	end
+end
+
 local function LoadConfiguration(Configuration)
 	local success, Data = pcall(function() return HttpService:JSONDecode(Configuration) end)
 	local changed
 
-	if not success then warn('yogurt had an issue decoding the configuration file, please try delete the file and reopen yogurt.') return end
+	if not success then warn('YOGURT had an issue decoding the configuration file, please try delete the file and reopen YOGURT.') return end
 
 	-- Iterate through current UI elements' flags
-	for FlagName, Flag in pairs(yogurtLibrary.Flags) do
+	for FlagName, Flag in pairs(YOGURTLibrary.Flags) do
 		local FlagValue = Data[FlagName]
 
 		if (typeof(FlagValue) == 'boolean' and FlagValue == false) or FlagValue then
 			task.spawn(function()
-				if Flag.Type == "ColorPicker" then
+				if Flag.Type == "ColorPicker" or (Flag.CurrentValue or Flag.CurrentKeybind or Flag.CurrentOption or Flag.Color) ~= FlagValue then
 					changed = true
-					Flag:Set(UnpackColor(FlagValue))
-				else
-					if (Flag.CurrentValue or Flag.CurrentKeybind or Flag.CurrentOption or Flag.Color) ~= FlagValue then 
-						changed = true
-						Flag:Set(FlagValue) 	
-					end
 				end
+				applySaved(Flag, FlagValue)
 			end)
 		else
-			warn("yogurt | Unable to find '"..FlagName.. "' in the save file.")
+			warn("YOGURT | Unable to find '"..FlagName.. "' in the save file.")
 			print("The error above may not be an issue if new elements have been added or not been set values.")
-			--yogurtLibrary:Notify({Title = "yogurt Flags", Content = "yogurt was unable to find '"..FlagName.. "' in the save file. Check sirius.menu/discord for help.", Image = 3944688398})
+			--YOGURTLibrary:Notify({Title = "YOGURT Flags", Content = "YOGURT was unable to find '"..FlagName.. "' in the save file. Check sirius.menu/discord for help.", Image = 3944688398})
 		end
 	end
 
+	savedValues = Data
 	return changed
+end
+
+-- An element created after the file was read still gets its saved value
+local function registerFlag(element)
+	local isNew = YOGURTLibrary.Flags[element.Flag] == nil
+	YOGURTLibrary.Flags[element.Flag] = element
+	local value = savedValues and savedValues[element.Flag]
+	if isNew and value ~= nil then
+		task.defer(applySaved, element, value)
+	end
 end
 
 local function SaveConfiguration()
@@ -973,7 +1371,7 @@ local function SaveConfiguration()
 	end
 
 	local Data = {}
-	for i, v in pairs(yogurtLibrary.Flags) do
+	for i, v in pairs(YOGURTLibrary.Flags) do
 		if v.Type == "ColorPicker" then
 			Data[i] = PackColor(v.Color)
 		else
@@ -988,6 +1386,14 @@ local function SaveConfiguration()
 			end
 		end
 	end
+
+	-- Keep the saved values of elements the script has not created yet
+	for flag, value in pairs(savedValues or {}) do
+		if YOGURTLibrary.Flags[flag] == nil then
+			Data[flag] = value
+		end
+	end
+	savedValues = Data
 
 	if useStudio then
 		if script.Parent:FindFirstChild('configuration') then script.Parent.configuration:Destroy() end
@@ -1009,12 +1415,13 @@ local function SaveConfiguration()
 		warn(HttpService:JSONEncode(Data))
 	end
 
-	if writefile then
-		writefile(ConfigurationFolder .. "/" .. CFileName .. ConfigurationExtension, tostring(HttpService:JSONEncode(Data)))
-	end
+
+	callSafely(writefile, ConfigurationFolder .. "/" .. CFileName .. ConfigurationExtension, tostring(HttpService:JSONEncode(Data)))
 end
 
-function yogurtLibrary:Notify(data) -- action e.g open messages
+function YOGURTLibrary:Notify(data) -- action e.g open messages
+	-- a destroyed interface has no template left to clone
+	if YOGURTDestroyed then return end
 	task.spawn(function()
 
 		-- Notification Object Creation
@@ -1029,17 +1436,12 @@ function yogurtLibrary:Notify(data) -- action e.g open messages
 		newNotification.Description.Text = data.Content or "Unknown Content"
 
 		if data.Image then
-			if typeof(data.Image) == 'string' and Icons then
-				local asset = getIcon(data.Image)
-
-				newNotification.Icon.Image = 'rbxassetid://'..asset.id
-				newNotification.Icon.ImageRectOffset = asset.imageRectOffset
-				newNotification.Icon.ImageRectSize = asset.imageRectSize
-			else
-				newNotification.Icon.Image = getAssetUri(data.Image)
-			end
+			local img, rectOffset, rectSize = resolveIcon(data.Image)
+			newNotification.Icon.Image = img
+			if rectOffset then newNotification.Icon.ImageRectOffset = rectOffset end
+			if rectSize then newNotification.Icon.ImageRectSize = rectSize end
 		else
-			newNotification.Icon.Image = "rbxassetid://" .. 0
+			newNotification.Icon.Image = ""
 		end
 
 		-- Set initial transparency values
@@ -1064,7 +1466,7 @@ function yogurtLibrary:Notify(data) -- action e.g open messages
 		newNotification.Visible = true
 
 		if data.Actions then
-			warn('yogurt | Not seeing your actions in notifications?')
+			warn('YOGURT | Not seeing your actions in notifications?')
 			print("Notification Actions are being sunset for now, keep up to date on when they're back in the discord. (sirius.menu/discord)")
 		end
 
@@ -1175,7 +1577,65 @@ local function closeSearch()
 	Main.Search.Input.Interactable = false
 end
 
+-- Sets element visibility across all tab pages (used by Hide, Unhide, Maximise, Minimise)
+local function setElementsVisible(show)
+	for _, tab in ipairs(Elements:GetChildren()) do
+		if tab.Name ~= "Template" and tab.ClassName == "ScrollingFrame" and tab.Name ~= "Placeholder" then
+			for _, element in ipairs(tab:GetChildren()) do
+				if element.ClassName == "Frame" then
+					if element.Name ~= "SectionSpacing" and element.Name ~= "Placeholder" then
+						if element.Name == "SectionTitle" or element.Name == 'SearchTitle-fsefsefesfsefesfesfThanks' then
+							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = show and 0.4 or 1}):Play()
+						elseif element.Name == 'Divider' then
+							TweenService:Create(element.Divider, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = show and 0.85 or 1}):Play()
+						else
+							local bgTarget = element:GetAttribute("BackgroundTransparencyTarget") or 0
+							local strokeTarget = element:GetAttribute("UIStrokeTransparencyTarget") or 0
+							local titleTarget = element:GetAttribute("TitleTextTransparencyTarget") or 0
+							TweenService:Create(element, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = show and bgTarget or 1}):Play()
+							TweenService:Create(element.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = show and strokeTarget or 1}):Play()
+							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = show and titleTarget or 1}):Play()
+						end
+						for _, child in ipairs(element:GetChildren()) do
+							if child.ClassName == "Frame" or child.ClassName == "TextLabel" or child.ClassName == "TextBox" or child.ClassName == "ImageButton" or child.ClassName == "ImageLabel" then
+								child.Visible = show
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Sets tab button visibility (used by Hide, Unhide, Maximise, Minimise)
+local function setTabButtonsVisible(show)
+	for _, tabbtn in ipairs(TabList:GetChildren()) do
+		if tabbtn.ClassName == "Frame" and tabbtn.Name ~= "Placeholder" then
+			if show then
+				if tostring(Elements.UIPageLayout.CurrentPage) == tabbtn.Title.Text then
+					TweenService:Create(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0}):Play()
+					TweenService:Create(tabbtn.Image, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {ImageTransparency = 0}):Play()
+					TweenService:Create(tabbtn.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0}):Play()
+					TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
+				else
+					TweenService:Create(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0.7}):Play()
+					TweenService:Create(tabbtn.Image, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {ImageTransparency = 0.2}):Play()
+					TweenService:Create(tabbtn.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0.2}):Play()
+					TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 0.5}):Play()
+				end
+			else
+				TweenService:Create(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
+				TweenService:Create(tabbtn.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
+				TweenService:Create(tabbtn.Image, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
+				TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
+			end
+		end
+	end
+end
+
 local function Hide(notify: boolean?)
+	siaCall("window", "minimise")
 	if MPrompt then
 		MPrompt.Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 		MPrompt.Position = UDim2.new(0.5, 0, 0, -50)
@@ -1190,9 +1650,9 @@ local function Hide(notify: boolean?)
 	Debounce = true
 	if notify then
 		if useMobilePrompt then 
-			yogurtLibrary:Notify({Title = "Interface Hidden", Content = "The interface has been hidden, you can unhide the interface by tapping 'Show'.", Duration = 7, Image = 4400697855})
+			YOGURTLibrary:Notify({Title = "Interface Hidden", Content = "The interface has been hidden, you can unhide the interface by tapping 'Show'.", Duration = 7, Image = 4400697855})
 		else
-			yogurtLibrary:Notify({Title = "Interface Hidden", Content = `The interface has been hidden, you can unhide the interface by tapping {getSetting("General", "yogurtOpen")}.`, Duration = 7, Image = 4400697855})
+			YOGURTLibrary:Notify({Title = "Interface Hidden", Content = "The interface has been hidden, you can unhide the interface by tapping " .. tostring(getSetting("General", "YOGURTOpen")) .. ".", Duration = 7, Image = 4400697855})
 		end
 	end
 
@@ -1205,7 +1665,9 @@ local function Hide(notify: boolean?)
 	TweenService:Create(Main.Topbar.Title, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
 	TweenService:Create(Main.Shadow.Image, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
 	TweenService:Create(Topbar.UIStroke, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-	TweenService:Create(dragBarCosmetic, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {BackgroundTransparency = 1}):Play()
+	if dragBarCosmetic then
+		TweenService:Create(dragBarCosmetic, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {BackgroundTransparency = 1}):Play()
+	end
 
 	if useMobilePrompt and MPrompt then
 		TweenService:Create(MPrompt, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {Size = UDim2.new(0, 120, 0, 30), Position = UDim2.new(0.5, 0, 0, 20), BackgroundTransparency = 0.3}):Play()
@@ -1218,41 +1680,11 @@ local function Hide(notify: boolean?)
 		end
 	end
 
-	for _, tabbtn in ipairs(TabList:GetChildren()) do
-		if tabbtn.ClassName == "Frame" and tabbtn.Name ~= "Placeholder" then
-			TweenService:Create(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-			TweenService:Create(tabbtn.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-			TweenService:Create(tabbtn.Image, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
-			TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-		end
-	end
+	setTabButtonsVisible(false)
 
-	dragInteract.Visible = false
+	if dragInteract then dragInteract.Visible = false end
 
-	for _, tab in ipairs(Elements:GetChildren()) do
-		if tab.Name ~= "Template" and tab.ClassName == "ScrollingFrame" and tab.Name ~= "Placeholder" then
-			for _, element in ipairs(tab:GetChildren()) do
-				if element.ClassName == "Frame" then
-					if element.Name ~= "SectionSpacing" and element.Name ~= "Placeholder" then
-						if element.Name == "SectionTitle" or element.Name == 'SearchTitle-fsefsefesfsefesfesfThanks' then
-							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						elseif element.Name == 'Divider' then
-							TweenService:Create(element.Divider, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-						else
-							TweenService:Create(element, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-							TweenService:Create(element.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						end
-						for _, child in ipairs(element:GetChildren()) do
-							if child.ClassName == "Frame" or child.ClassName == "TextLabel" or child.ClassName == "TextBox" or child.ClassName == "ImageButton" or child.ClassName == "ImageLabel" then
-								child.Visible = false
-							end
-						end
-					end
-				end
-			end
-		end
-	end
+	setElementsVisible(false)
 
 	task.wait(0.5)
 	Main.Visible = false
@@ -1260,8 +1692,9 @@ local function Hide(notify: boolean?)
 end
 
 local function Maximise()
+	siaCall("window", "restore")
 	Debounce = true
-	Topbar.ChangeSize.Image = "rbxassetid://"..10137941941
+	Topbar.ChangeSize.Image = customAssets[tostring(10137941941)]
 
 	TweenService:Create(Topbar.UIStroke, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 	TweenService:Create(Main.Shadow.Image, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {ImageTransparency = 0.6}):Play()
@@ -1275,49 +1708,11 @@ local function Maximise()
 
 	Elements.Visible = true
 
-	for _, tab in ipairs(Elements:GetChildren()) do
-		if tab.Name ~= "Template" and tab.ClassName == "ScrollingFrame" and tab.Name ~= "Placeholder" then
-			for _, element in ipairs(tab:GetChildren()) do
-				if element.ClassName == "Frame" then
-					if element.Name ~= "SectionSpacing" and element.Name ~= "Placeholder" then
-						if element.Name == "SectionTitle" or element.Name == 'SearchTitle-fsefsefesfsefesfesfThanks' then
-							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0.4}):Play()
-						elseif element.Name == 'Divider' then
-							TweenService:Create(element.Divider, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0.85}):Play()
-						else
-							TweenService:Create(element, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0}):Play()
-							TweenService:Create(element.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
-							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0}):Play()
-						end
-						for _, child in ipairs(element:GetChildren()) do
-							if child.ClassName == "Frame" or child.ClassName == "TextLabel" or child.ClassName == "TextBox" or child.ClassName == "ImageButton" or child.ClassName == "ImageLabel" then
-								child.Visible = true
-							end
-						end
-					end
-				end
-			end
-		end
-	end
+	setElementsVisible(true)
 
 	task.wait(0.1)
 
-	for _, tabbtn in ipairs(TabList:GetChildren()) do
-		if tabbtn.ClassName == "Frame" and tabbtn.Name ~= "Placeholder" then
-			if tostring(Elements.UIPageLayout.CurrentPage) == tabbtn.Title.Text then
-				TweenService:Create(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0}):Play()
-				TweenService:Create(tabbtn.Image, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {ImageTransparency = 0}):Play()
-				TweenService:Create(tabbtn.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0}):Play()
-				TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-			else
-				TweenService:Create(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0.7}):Play()
-				TweenService:Create(tabbtn.Image, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {ImageTransparency = 0.2}):Play()
-				TweenService:Create(tabbtn.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0.2}):Play()
-				TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 0.5}):Play()
-			end
-
-		end
-	end
+	setTabButtonsVisible(true)
 
 	task.wait(0.5)
 	Debounce = false
@@ -1325,6 +1720,7 @@ end
 
 
 local function Unhide()
+	siaCall("window", "restore")
 	Debounce = true
 	Main.Position = UDim2.new(0.5, 0, 0.5, 0)
 	Main.Visible = true
@@ -1366,46 +1762,9 @@ local function Unhide()
 		end
 	end
 
-	for _, tabbtn in ipairs(TabList:GetChildren()) do
-		if tabbtn.ClassName == "Frame" and tabbtn.Name ~= "Placeholder" then
-			if tostring(Elements.UIPageLayout.CurrentPage) == tabbtn.Title.Text then
-				TweenService:Create(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0}):Play()
-				TweenService:Create(tabbtn.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0}):Play()
-				TweenService:Create(tabbtn.Image, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {ImageTransparency = 0}):Play()
-				TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-			else
-				TweenService:Create(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0.7}):Play()
-				TweenService:Create(tabbtn.Image, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {ImageTransparency = 0.2}):Play()
-				TweenService:Create(tabbtn.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0.2}):Play()
-				TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 0.5}):Play()
-			end
-		end
-	end
+	setTabButtonsVisible(true)
 
-	for _, tab in ipairs(Elements:GetChildren()) do
-		if tab.Name ~= "Template" and tab.ClassName == "ScrollingFrame" and tab.Name ~= "Placeholder" then
-			for _, element in ipairs(tab:GetChildren()) do
-				if element.ClassName == "Frame" then
-					if element.Name ~= "SectionSpacing" and element.Name ~= "Placeholder" then
-						if element.Name == "SectionTitle" or element.Name == 'SearchTitle-fsefsefesfsefesfesfThanks' then
-							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0.4}):Play()
-						elseif element.Name == 'Divider' then
-							TweenService:Create(element.Divider, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0.85}):Play()
-						else
-							TweenService:Create(element, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0}):Play()
-							TweenService:Create(element.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
-							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 0}):Play()
-						end
-						for _, child in ipairs(element:GetChildren()) do
-							if child.ClassName == "Frame" or child.ClassName == "TextLabel" or child.ClassName == "TextBox" or child.ClassName == "ImageButton" or child.ClassName == "ImageLabel" then
-								child.Visible = true
-							end
-						end
-					end
-				end
-			end
-		end
-	end
+	setElementsVisible(true)
 
 	TweenService:Create(dragBarCosmetic, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {BackgroundTransparency = 0.5}):Play()
 
@@ -1415,46 +1774,17 @@ local function Unhide()
 end
 
 local function Minimise()
+	siaCall("window", "minimise")
 	Debounce = true
-	Topbar.ChangeSize.Image = "rbxassetid://"..11036884234
+	Topbar.ChangeSize.Image = customAssets[tostring(11036884234)]
 
 	Topbar.UIStroke.Color = SelectedTheme.ElementStroke
 
 	task.spawn(closeSearch)
 
-	for _, tabbtn in ipairs(TabList:GetChildren()) do
-		if tabbtn.ClassName == "Frame" and tabbtn.Name ~= "Placeholder" then
-			TweenService:Create(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-			TweenService:Create(tabbtn.Image, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
-			TweenService:Create(tabbtn.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-			TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-		end
-	end
+	setTabButtonsVisible(false)
 
-	for _, tab in ipairs(Elements:GetChildren()) do
-		if tab.Name ~= "Template" and tab.ClassName == "ScrollingFrame" and tab.Name ~= "Placeholder" then
-			for _, element in ipairs(tab:GetChildren()) do
-				if element.ClassName == "Frame" then
-					if element.Name ~= "SectionSpacing" and element.Name ~= "Placeholder" then
-						if element.Name == "SectionTitle" or element.Name == 'SearchTitle-fsefsefesfsefesfesfThanks' then
-							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						elseif element.Name == 'Divider' then
-							TweenService:Create(element.Divider, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-						else
-							TweenService:Create(element, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-							TweenService:Create(element.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-							TweenService:Create(element.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						end
-						for _, child in ipairs(element:GetChildren()) do
-							if child.ClassName == "Frame" or child.ClassName == "TextLabel" or child.ClassName == "TextBox" or child.ClassName == "ImageButton" or child.ClassName == "ImageLabel" then
-								child.Visible = false
-							end
-						end
-					end
-				end
-			end
-		end
-	end
+	setElementsVisible(false)
 
 	TweenService:Create(dragBarCosmetic, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {BackgroundTransparency = 1}):Play()
 	TweenService:Create(Topbar.UIStroke, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
@@ -1485,9 +1815,7 @@ local function saveSettings() -- Save settings to config file
 				script.Parent['get.val'].Value = encoded
 			end
 		end
-		if writefile then
-			writefile(yogurtFolder..'/settings'..ConfigurationExtension, encoded)
-		end
+		callSafely(writefile, YOGURTFolder..'/settings'..ConfigurationExtension, encoded)
 	end
 end
 
@@ -1496,8 +1824,16 @@ local function updateSetting(category: string, setting: string, value: any)
 		return
 	end
 	settingsTable[category][setting].Value = value
-	overriddenSettings[`{category}.{setting}`] = nil -- If user changes an overriden setting, remove the override
+	overriddenSettings[category .. "." .. setting] = nil -- If user changes an overriden setting, remove the override
 	saveSettings()
+
+	if category == "System" and setting == "usageAnalytics" then
+		if value then
+			if siaScript then siaStart(siaScript) end
+		else
+			siaStop()
+		end
+	end
 end
 
 local function createSettings(window)
@@ -1508,14 +1844,14 @@ local function createSettings(window)
 		return
 	end
 
-	local newTab = window:CreateTab('yogurt Settings', 0, true)
+	local newTab = window:CreateTab('YOGURT Settings', 0, true)
 
-	if TabList['yogurt Settings'] then
-		TabList['yogurt Settings'].LayoutOrder = 1000
+	if TabList['YOGURT Settings'] then
+		TabList['YOGURT Settings'].LayoutOrder = 1000
 	end
 
-	if Elements['yogurt Settings'] then
-		Elements['yogurt Settings'].LayoutOrder = 1000
+	if Elements['YOGURT Settings'] then
+		Elements['YOGURT Settings'].LayoutOrder = 1000
 	end
 
 	-- Create sections and elements
@@ -1543,6 +1879,9 @@ local function createSettings(window)
 						updateSetting(categoryName, settingName, Value)
 					end,
 				})
+				if setting.Description then
+					newTab:CreateLabel(setting.Description)
+				end
 			elseif setting.Type == 'bind' then
 				setting.Element = newTab:CreateKeybind({
 					Name = setting.Name,
@@ -1563,53 +1902,186 @@ local function createSettings(window)
 	saveSettings()
 end
 
+local function fadeOutKeyUI(KeyMain)
+	TweenService:Create(KeyMain, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
+	TweenService:Create(KeyMain, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Size = UDim2.new(0, 467, 0, 175)}):Play()
+	TweenService:Create(KeyMain.Shadow.Image, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
+	TweenService:Create(KeyMain.Title, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
+	TweenService:Create(KeyMain.Subtitle, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
+	TweenService:Create(KeyMain.KeyNote, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
+	TweenService:Create(KeyMain.Input, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
+	TweenService:Create(KeyMain.Input.UIStroke, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
+	TweenService:Create(KeyMain.Input.InputBox, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
+	TweenService:Create(KeyMain.NoteTitle, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
+	TweenService:Create(KeyMain.NoteMessage, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
+	TweenService:Create(KeyMain.Hide, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
+end
 
+-- RoScripts search: a topbar button that opens the script search popout (scriptsearch.lua,
+-- the new Sirius's search on its own, shared with Gen2), fetched at the pinned commit the first
+-- time the button is pressed. The developer turns it off with DisableScriptSearch in the window
+-- settings, the player with getgenv().YOGURT_SCRIPT_SEARCH = false (true turns it on).
+-- Otherwise it is an A/B: SIA's config says what share of players get it ("scripts", 0 for none),
+-- and each player has a fixed bucket from their user id, so they always or never see it.
+-- In a do block, so the main chunk gains one local (Luau allows 200 in a function).
+local startScriptSearch
+do
+	local function bucket(userId: number): number
+		local h = 0
+		for _, b in { string.byte("rs-search:" .. tostring(userId), 1, -1) } do
+			h = (h * 31 + b) % 4294967296
+		end
+		return (h % 10000) / 10000
+	end
 
-function yogurtLibrary:CreateWindow(Settings)
-	print('creating window')
-	if yogurt:FindFirstChild('Loading') then
-		if getgenv and not getgenv().yogurtCached then
-			yogurt.Enabled = true
-			yogurt.Loading.Visible = true
+	-- "off", "on", or "ab" (decided by SIA's config)
+	local function modeFor(Settings): string
+		if Settings.DisableScriptSearch or secureMode or useStudio or requestsDisabled or not requestFunc then return "off" end
+		local ok, choice = pcall(function() return getgenv().YOGURT_SCRIPT_SEARCH end)
+		if ok and choice == false then return "off" end
+		if ok and choice == true then return "on" end
+		return "ab"
+	end
+
+	local popout = nil
+	local loading = false
+	local function loadPopout(): any
+		if popout or loading then return popout end
+		loading = true
+		local fetched, source = pcall((game :: any).HttpGet, game, YOGURT_RAW .. "scriptsearch.lua")
+		if fetched and type(source) == "string" and #source > 0 then
+			pcall(function()
+				local ScriptSearch = (loadstring(source) :: any)()
+				popout = ScriptSearch.new({
+					client = "YOGURT",
+					parent = YOGURT.Parent,
+					displayOrder = YOGURT.DisplayOrder + 1,
+					notify = function(title, body)
+						pcall(function() YOGURTLibrary:Notify({ Title = title, Content = body, Duration = 5, Image = 4483362748 }) end)
+					end,
+					track = function(name) siaCall("track", name) end,
+				})
+			end)
+		end
+		loading = false
+		if not popout then
+			YOGURTLibrary:Notify({ Title = "RoScripts", Content = "Search isn't available right now.", Duration = 5, Image = 4400704299 })
+		end
+		return popout
+	end
+
+	local function addButton()
+		if Topbar:FindFirstChild("RoScripts") then return end
+		if not Icons and not (customAssets["IconScript"] and customAssets["IconScript"] ~= "") then return end
+		local button = Topbar.Search:Clone()
+		button.Name = "RoScripts"
+		-- Central's script icon, saved with the other topbar icons; Lucide's scroll without getcustomasset.
+		if customAssets["IconScript"] and customAssets["IconScript"] ~= "" then
+			button.Image = customAssets["IconScript"]
+			button.ImageRectOffset = Vector2.zero
+			button.ImageRectSize = Vector2.zero
+		else
+			local icon = getIcon("scroll-text")
+			button.Image = "rbxassetid://" .. icon.id
+			button.ImageRectOffset = icon.imageRectOffset
+			button.ImageRectSize = icon.imageRectSize
+		end
+		button.ImageColor3 = SelectedTheme.TextColor
+		-- Left of the element search, one step further along.
+		local step = math.abs(Topbar.ChangeSize.Position.X.Offset - Topbar.Hide.Position.X.Offset)
+		if step == 0 then step = 30 end
+		button.Position = UDim2.new(Topbar.Search.Position.X.Scale, Topbar.Search.Position.X.Offset - step, Topbar.Search.Position.Y.Scale, Topbar.Search.Position.Y.Offset)
+		button.ImageTransparency = 1
+		button.Parent = Topbar
+		TweenService:Create(button, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {ImageTransparency = Minimised and 1 or 0.8}):Play()
+
+		local siaHandle = siaElement("button", "RoScripts")
+		-- Who was shown the button: the base the open, search and run counts are read against.
+		siaCall("track", "roscripts_shown")
+		local function toggle()
+			siaUsed(siaHandle, "press")
+			local p = loadPopout()
+			if p then pcall(p.toggle, p) end
+		end
+		button.MouseButton1Click:Connect(function() task.spawn(toggle) end)
+		-- The popout goes when the window does.
+		YOGURT.AncestryChanged:Connect(function(_, parent)
+			if not parent and popout then pcall(popout.destroy, popout) end
+		end)
+		pcall(function() getgenv().YOGURT_SCRIPT_SEARCH_OPEN = toggle end)
+	end
+
+	-- Decides whether this player gets RoScripts search, then adds the button. SIA's config
+	-- arrives a moment after the window, so this waits for it (20 s at most).
+	startScriptSearch = function(Settings)
+		local mode = modeFor(Settings)
+		if mode == "off" then return end
+		if mode == "ab" then
+			local share = nil
+			for _ = 1, 40 do
+				if siaState == "off" then return end
+				if sia and sia._config then
+					share = tonumber(sia._config.scripts)
+					break
+				end
+				task.wait(0.5)
+			end
+			local player = Players.LocalPlayer
+			if not share or share <= 0 or not player or bucket(player.UserId) >= share then return end
+		end
+		if YOGURTDestroyed then return end
+		local ok, err = pcall(addButton)
+		if not ok then warn("YOGURT | RoScripts search: " .. tostring(err)) end
+	end
+end
+
+function YOGURTLibrary:CreateWindow(Settings)
+	if YOGURT:FindFirstChild('Loading') then
+		if getgenv and not getgenv().YOGURTCached then
+			YOGURT.Enabled = true
+			YOGURT.Loading.Visible = true
 
 			task.wait(1.4)
-			yogurt.Loading.Visible = false
+			YOGURT.Loading.Visible = false
 		end
 	end
 
-	if getgenv then getgenv().yogurtCached = true end
+	if getgenv then getgenv().YOGURTCached = true end
 
 	if not correctBuild and not Settings.DisableBuildWarnings then
 		task.delay(3, 
 			function() 
-				yogurtLibrary:Notify({Title = 'Build Mismatch', Content = 'yogurt may encounter issues as you are running an incompatible interface version ('.. ((yogurt:FindFirstChild('Build') and yogurt.Build.Value) or 'No Build') ..').\n\nThis version of yogurt is intended for interface build '..InterfaceBuild..'.\n\nTry rejoining and then run the script twice.', Image = 4335487866, Duration = 15})		
+				YOGURTLibrary:Notify({Title = 'Build Mismatch', Content = 'YOGURT may encounter issues as you are running an incompatible interface version ('.. ((YOGURT:FindFirstChild('Build') and YOGURT.Build.Value) or 'No Build') ..').\n\nThis version of YOGURT is intended for interface build '..InterfaceBuild..'.\n\nTry rejoining and then run the script twice.', Image = 4335487866, Duration = 15})		
 			end)
 	end
 
 	if Settings.ToggleUIKeybind then -- Can either be a string or an Enum.KeyCode
 		local keybind = Settings.ToggleUIKeybind
 		if type(keybind) == "string" then
-			keybind = string.upper(keybind)
-			assert(pcall(function()
-				return Enum.KeyCode[keybind]
-			end), "ToggleUIKeybind must be a valid KeyCode")
-			overrideSetting("General", "yogurtOpen", keybind)
+			local function isKeyCode(name)
+				return (pcall(function()
+					return Enum.KeyCode[name]
+				end))
+			end
+			if not isKeyCode(keybind) then
+				keybind = string.upper(keybind)
+			end
+			assert(isKeyCode(keybind), "ToggleUIKeybind must be a valid KeyCode")
+			overrideSetting("General", "YOGURTOpen", keybind)
 		elseif typeof(keybind) == "EnumItem" then
 			assert(keybind.EnumType == Enum.KeyCode, "ToggleUIKeybind must be a KeyCode enum")
-			overrideSetting("General", "yogurtOpen", keybind.Name)
+			overrideSetting("General", "YOGURTOpen", keybind.Name)
 		else
 			error("ToggleUIKeybind must be a string or KeyCode enum")
 		end
 	end
 
-	if isfolder and not isfolder(yogurtFolder) then
-		makefolder(yogurtFolder)
-	end
+	ensureFolder(YOGURTFolder)
+	pcall(siaStart, {
+		name = Settings.Name, id = Settings.ScriptID, token = Settings.VerificationToken,
+		theme = if type(Settings.Theme) == "string" then Settings.Theme elseif Settings.Theme then "Custom" else "Default",
+	})
 
-	-- Attempt to report an event to analytics
-	if not requestsDisabled then
-		sendReport("window_created", Settings.Name or "Unknown")
-	end
 	local Passthrough = false
 	Topbar.Title.Text = Settings.Name
 
@@ -1627,11 +2099,11 @@ function yogurtLibrary:CreateWindow(Settings)
 	end
 
 	LoadingFrame.Version.TextTransparency = 1
-	LoadingFrame.Title.Text = Settings.LoadingTitle or "yogurt"
+	LoadingFrame.Title.Text = Settings.LoadingTitle or "YOGURT"
 	LoadingFrame.Subtitle.Text = Settings.LoadingSubtitle or "Interface Suite"
 
-	if Settings.LoadingTitle ~= "yogurt Interface Suite" then
-		LoadingFrame.Version.Text = "loading..."
+	if Settings.LoadingTitle ~= "YOGURT Interface Suite" then
+		LoadingFrame.Version.Text = "YOGURT UI"
 	end
 
 	if Settings.Icon and Settings.Icon ~= 0 and Topbar:FindFirstChild('Icon') then
@@ -1639,17 +2111,12 @@ function yogurtLibrary:CreateWindow(Settings)
 		Topbar.Title.Position = UDim2.new(0, 47, 0.5, 0)
 
 		if Settings.Icon then
-			if typeof(Settings.Icon) == 'string' and Icons then
-				local asset = getIcon(Settings.Icon)
-
-				Topbar.Icon.Image = 'rbxassetid://'..asset.id
-				Topbar.Icon.ImageRectOffset = asset.imageRectOffset
-				Topbar.Icon.ImageRectSize = asset.imageRectSize
-			else
-				Topbar.Icon.Image = getAssetUri(Settings.Icon)
-			end
+			local img, rectOffset, rectSize = resolveIcon(Settings.Icon)
+			Topbar.Icon.Image = img
+			if rectOffset then Topbar.Icon.ImageRectOffset = rectOffset end
+			if rectSize then Topbar.Icon.ImageRectSize = rectSize end
 		else
-			Topbar.Icon.Image = "rbxassetid://" .. 0
+			Topbar.Icon.Image = ""
 		end
 	end
 
@@ -1676,13 +2143,14 @@ function yogurtLibrary:CreateWindow(Settings)
 	Elements.Visible = false
 	LoadingFrame.Visible = true
 
-	if not Settings.DisableyogurtPrompts then
+	if not Settings.DisableYOGURTPrompts then
 		task.spawn(function()
-			while true do
+			while not YOGURTDestroyed do
 				task.wait(math.random(180, 600))
-				yogurtLibrary:Notify({
-					Title = "Chroma",
-					Content = "Enjoying this script? Star us at github.com/asteroidlordfr/Chroma",
+				if YOGURTDestroyed then break end
+				YOGURTLibrary:Notify({
+					Title = "YOGURT Interface",
+					Content = "Enjoying this UI library? Find it at sirius.menu/discord",
 					Duration = 7,
 					Image = 4370033185,
 				})
@@ -1691,22 +2159,42 @@ function yogurtLibrary:CreateWindow(Settings)
 	end
 
 	pcall(function()
+		-- Without a FileName the config used to be named after the place alone, so every hub in the
+		-- same game wrote over the others'. It's now the hub's name and the place. That older file is
+		-- still read when the new one doesn't exist yet, so nobody's saved settings go missing.
+		CLegacyFileName = nil
 		if not Settings.ConfigurationSaving.FileName then
-			Settings.ConfigurationSaving.FileName = tostring(game.PlaceId)
+			local placeName = tostring(game.PlaceId)
+			-- window names often carry characters Windows refuses in a file name, like "|" or ":",
+			-- and a trailing dot or space that it drops
+			local hubName = string.gsub(sanitizeFileName(Settings.Name or ""), '[:<>"|?*]', "")
+			hubName = string.match(hubName, "^%s*(.-)[%s%.]*$") or ""
+			if hubName ~= "" then
+				Settings.ConfigurationSaving.FileName = hubName .. "-" .. placeName
+				CLegacyFileName = placeName
+			else
+				Settings.ConfigurationSaving.FileName = placeName
+			end
 		end
 
 		if Settings.ConfigurationSaving.Enabled == nil then
 			Settings.ConfigurationSaving.Enabled = false
 		end
 
-		CFileName = Settings.ConfigurationSaving.FileName
-		ConfigurationFolder = Settings.ConfigurationSaving.FolderName or ConfigurationFolder
+		CFileName = sanitizeFileName(Settings.ConfigurationSaving.FileName)
+		if CFileName == "" then
+			CFileName = tostring(game.PlaceId)
+		end
+		if Settings.ConfigurationSaving.FolderName then
+			local folderName = sanitizeFolderName(Settings.ConfigurationSaving.FolderName)
+			if folderName ~= "" then
+				ConfigurationFolder = folderName
+			end
+		end
 		CEnabled = Settings.ConfigurationSaving.Enabled
 
 		if Settings.ConfigurationSaving.Enabled then
-			if not isfolder(ConfigurationFolder) then
-				makefolder(ConfigurationFolder)
-			end	
+			ensureFolder(ConfigurationFolder)
 		end
 	end)
 
@@ -1723,12 +2211,11 @@ function yogurtLibrary:CreateWindow(Settings)
 		end
 	end
 
-	if Settings.Discord and Settings.Discord.Enabled and not useStudio then
-		if isfolder and not isfolder(yogurtFolder.."/Discord Invites") then
-			makefolder(yogurtFolder.."/Discord Invites")
-		end
+	if Settings.Discord and Settings.Discord.Enabled and not useStudio and not secureMode then
+		ensureFolder(YOGURTFolder.."/Discord Invites")
+		local inviteFile = YOGURTFolder.."/Discord Invites".."/"..sanitizeFileName(Settings.Discord.Invite)..ConfigurationExtension
 
-		if isfile and not isfile(yogurtFolder.."/Discord Invites".."/"..Settings.Discord.Invite..ConfigurationExtension) then
+		if not callSafely(isfile, inviteFile) then
 			if requestFunc then
 				pcall(function()
 					requestFunc({
@@ -1748,7 +2235,7 @@ function yogurtLibrary:CreateWindow(Settings)
 			end
 
 			if Settings.Discord.RememberJoins then -- We do logic this way so if the developer changes this setting, the user still won't be prompted, only new users
-				writefile(yogurtFolder.."/Discord Invites".."/"..Settings.Discord.Invite..ConfigurationExtension,"yogurt RememberJoins is true for this invite, this invite will not ask you to join again")
+				callSafely(writefile, inviteFile,"YOGURT RememberJoins is true for this invite, this invite will not ask you to join again")
 			end
 		end
 	end
@@ -1759,40 +2246,90 @@ function yogurtLibrary:CreateWindow(Settings)
 			return
 		end
 
-		if isfolder and not isfolder(yogurtFolder.."/Key System") then
-			makefolder(yogurtFolder.."/Key System")
-		end
+		ensureFolder(YOGURTFolder.."/Key System")
 
 		if typeof(Settings.KeySettings.Key) == "string" then Settings.KeySettings.Key = {Settings.KeySettings.Key} end
-
-		if Settings.KeySettings.GrabKeyFromSite then
-			for i, Key in ipairs(Settings.KeySettings.Key) do
-				local Success, Response = pcall(function()
-					Settings.KeySettings.Key[i] = tostring(game:HttpGet(Key):gsub("[\n\r]", " "))
-					Settings.KeySettings.Key[i] = string.gsub(Settings.KeySettings.Key[i], " ", "")
-				end)
-				if not Success then
-					print("yogurt | "..Key.." Error " ..tostring(Response))
-					warn('Check docs.sirius.menu for help with yogurt specific development.')
-				end
-			end
-		end
 
 		if not Settings.KeySettings.FileName then
 			Settings.KeySettings.FileName = "No file name specified"
 		end
+		local keyFileName = sanitizeFileName(Settings.KeySettings.FileName)
+		if keyFileName == "" then
+			keyFileName = "No file name specified"
+		end
+		-- Keys that were accepted from a key site before, by site address. Used only
+		-- when that site cannot be reached.
+		local keyCheck = { verified = {}, sites = {}, unreachable = false }
+		keyCheck.folder = YOGURTFolder.."/Key System/Verified"
+		keyCheck.file = keyCheck.folder.."/"..keyFileName..ConfigurationExtension
 
-		if isfile and isfile(yogurtFolder.."/Key System".."/"..Settings.KeySettings.FileName..ConfigurationExtension) then
+		function keyCheck.remember(key)
+			local site = keyCheck.sites[key]
+			if not site or keyCheck.verified[site] == key then return end
+			keyCheck.verified[site] = key
+			ensureFolder(keyCheck.folder)
+			pcall(function()
+				callSafely(writefile, keyCheck.file, HttpService:JSONEncode(keyCheck.verified))
+			end)
+		end
+
+		if Settings.KeySettings.GrabKeyFromSite then
+			if callSafely(isfile, keyCheck.file) then
+				local decoded, record = pcall(function()
+					return HttpService:JSONDecode(readfile(keyCheck.file))
+				end)
+				if decoded and type(record) == "table" then keyCheck.verified = record end
+			end
+
+			local keys = {}
+			for _, Key in ipairs(Settings.KeySettings.Key) do
+				local Success, Response = pcall(function()
+					local body = tostring(game:HttpGet(Key):gsub("[\n\r]", " "))
+					return (string.gsub(body, " ", ""))
+				end)
+				if Success and Response ~= "" then
+					table.insert(keys, Response)
+					keyCheck.sites[Response] = Key
+				elseif not string.match(string.lower(tostring(Key)), "^%s*https?://") then
+					table.insert(keys, Key) -- a key written out beside the site addresses
+				else
+					print("YOGURT | "..Key.." Error " ..tostring(Success and "The key site returned nothing" or Response))
+					warn('Check docs.sirius.menu for help with YOGURT specific development.')
+					if not Success and type(keyCheck.verified[Key]) == "string" and keyCheck.verified[Key] ~= "" then
+						table.insert(keys, keyCheck.verified[Key])
+					else
+						keyCheck.unreachable = true
+					end
+				end
+			end
+			Settings.KeySettings.Key = keys
+		end
+
+		local keyFile = YOGURTFolder.."/Key System".."/"..keyFileName..ConfigurationExtension
+
+		if callSafely(isfile, keyFile) then
 			for _, MKey in ipairs(Settings.KeySettings.Key) do
-				if string.find(readfile(yogurtFolder.."/Key System".."/"..Settings.KeySettings.FileName..ConfigurationExtension), MKey) then
+				local savedKeys = callSafely(readfile, keyFile)
+				if savedKeys and string.find(savedKeys, tostring(MKey), 1, true) then
 					Passthrough = true
+					keyCheck.remember(MKey)
 				end
 			end
 		end
 
+		if not Passthrough and secureMode then
+			warn("YOGURT | Secure Mode: Key system requires a valid saved key. The key UI cannot be shown as it requires loading detectable assets.")
+			if keyCheck.unreachable then
+				warn("YOGURT | Unable to reach the key site, so a saved key could not be checked. Run the script again later.")
+			end
+			YOGURT.Enabled = false
+			return YOGURTLibrary
+		end
+
 		if not Passthrough then
-			local AttemptsRemaining = math.random(2, 5)
-			yogurt.Enabled = false
+			siaCall("keyScreen", "shown")
+			local AttemptsRemaining = Settings.KeySettings.MaxAttempts or 5
+			YOGURT.Enabled = false
 			local KeyUI = useStudio and script.Parent:FindFirstChild('Key') or game:GetObjects("rbxassetid://11380036235")[1]
 
 			KeyUI.Enabled = true
@@ -1808,15 +2345,9 @@ function yogurtLibrary:CreateWindow(Settings)
 				KeyUI.Parent = CoreGui
 			end
 
-			if gethui then
-				for _, Interface in ipairs(gethui():GetChildren()) do
-					if Interface.Name == KeyUI.Name and Interface ~= KeyUI then
-						Interface.Enabled = false
-						Interface.Name = "KeyUI-Old"
-					end
-				end
-			elseif not useStudio then
-				for _, Interface in ipairs(CoreGui:GetChildren()) do
+			-- Search where this copy was put, which is not always CoreGui itself
+			if not useStudio then
+				for _, Interface in ipairs(KeyUI.Parent:GetChildren()) do
 					if Interface.Name == KeyUI.Name and Interface ~= KeyUI then
 						Interface.Enabled = false
 						Interface.Name = "KeyUI-Old"
@@ -1826,7 +2357,7 @@ function yogurtLibrary:CreateWindow(Settings)
 
 			local KeyMain = KeyUI.Main
 			KeyMain.Title.Text = Settings.KeySettings.Title or Settings.Name
-			KeyMain.Subtitle.Text = Settings.KeySettings.Subtitle or "Key System"
+			KeyMain.Subtitle.Text = keyCheck.unreachable and "Unable to reach the key site" or Settings.KeySettings.Subtitle or "Key System"
 			KeyMain.NoteMessage.Text = Settings.KeySettings.Note or "No instructions"
 
 			KeyMain.Size = UDim2.new(0, 467, 0, 175)
@@ -1877,48 +2408,30 @@ function yogurtLibrary:CreateWindow(Settings)
 						FoundKey = MKey
 					end
 				end
-				if KeyFound then 
-					TweenService:Create(KeyMain, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-					TweenService:Create(KeyMain, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Size = UDim2.new(0, 467, 0, 175)}):Play()
-					TweenService:Create(KeyMain.Shadow.Image, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
-					TweenService:Create(KeyMain.Title, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-					TweenService:Create(KeyMain.Subtitle, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-					TweenService:Create(KeyMain.KeyNote, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-					TweenService:Create(KeyMain.Input, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-					TweenService:Create(KeyMain.Input.UIStroke, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-					TweenService:Create(KeyMain.Input.InputBox, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-					TweenService:Create(KeyMain.NoteTitle, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-					TweenService:Create(KeyMain.NoteMessage, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-					TweenService:Create(KeyMain.Hide, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
+				siaCall("keyScreen", "attempt")
+				if KeyFound then
+					siaCall("keyScreen", "accepted")
+					fadeOutKeyUI(KeyMain)
 					task.wait(0.51)
 					Passthrough = true
 					KeyMain.Visible = false
 					if Settings.KeySettings.SaveKey then
-						if writefile then
-							writefile(yogurtFolder.."/Key System".."/"..Settings.KeySettings.FileName..ConfigurationExtension, FoundKey)
-						end
-						yogurtLibrary:Notify({Title = "Key System", Content = "The key for this script has been saved successfully.", Image = 3605522284})
+						callSafely(writefile, keyFile, FoundKey)
+						keyCheck.remember(FoundKey)
+						YOGURTLibrary:Notify({Title = "Key System", Content = "The key for this script has been saved successfully.", Image = 3605522284})
 					end
 				else
-					if AttemptsRemaining == 0 then
-						TweenService:Create(KeyMain, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-						TweenService:Create(KeyMain, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Size = UDim2.new(0, 467, 0, 175)}):Play()
-						TweenService:Create(KeyMain.Shadow.Image, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
-						TweenService:Create(KeyMain.Title, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						TweenService:Create(KeyMain.Subtitle, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						TweenService:Create(KeyMain.KeyNote, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						TweenService:Create(KeyMain.Input, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-						TweenService:Create(KeyMain.Input.UIStroke, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-						TweenService:Create(KeyMain.Input.InputBox, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						TweenService:Create(KeyMain.NoteTitle, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						TweenService:Create(KeyMain.NoteMessage, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-						TweenService:Create(KeyMain.Hide, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
-						task.wait(0.45)
-						Players.LocalPlayer:Kick("No Attempts Remaining")
-						game:Shutdown()
+					-- A key that could not be checked does not use up an attempt
+					if not keyCheck.unreachable then
+						if AttemptsRemaining == 0 then
+							fadeOutKeyUI(KeyMain)
+							task.wait(0.45)
+							Players.LocalPlayer:Kick("No Attempts Remaining")
+							game:Shutdown()
+						end
+						AttemptsRemaining = AttemptsRemaining - 1
 					end
 					KeyMain.Input.InputBox.Text = ""
-					AttemptsRemaining = AttemptsRemaining - 1
 					TweenService:Create(KeyMain, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Size = UDim2.new(0, 467, 0, 175)}):Play()
 					TweenService:Create(KeyMain, TweenInfo.new(0.4, Enum.EasingStyle.Elastic), {Position = UDim2.new(0.495,0,0.5,0)}):Play()
 					task.wait(0.1)
@@ -1930,20 +2443,10 @@ function yogurtLibrary:CreateWindow(Settings)
 			end)
 
 			KeyMain.Hide.MouseButton1Click:Connect(function()
-				TweenService:Create(KeyMain, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-				TweenService:Create(KeyMain, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Size = UDim2.new(0, 467, 0, 175)}):Play()
-				TweenService:Create(KeyMain.Shadow.Image, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
-				TweenService:Create(KeyMain.Title, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-				TweenService:Create(KeyMain.Subtitle, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-				TweenService:Create(KeyMain.KeyNote, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-				TweenService:Create(KeyMain.Input, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {BackgroundTransparency = 1}):Play()
-				TweenService:Create(KeyMain.Input.UIStroke, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-				TweenService:Create(KeyMain.Input.InputBox, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-				TweenService:Create(KeyMain.NoteTitle, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-				TweenService:Create(KeyMain.NoteMessage, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-				TweenService:Create(KeyMain.Hide, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {ImageTransparency = 1}):Play()
+				fadeOutKeyUI(KeyMain)
 				task.wait(0.51)
-				yogurtLibrary:Destroy()
+				Passthrough = true
+				YOGURTLibrary:Destroy()
 				KeyUI:Destroy()
 			end)
 		else
@@ -1952,11 +2455,13 @@ function yogurtLibrary:CreateWindow(Settings)
 	end
 	if Settings.KeySystem then
 		repeat task.wait() until Passthrough
+		if YOGURTDestroyed then return end
 	end
+	siaCall("window", "open")
 
 	Notifications.Template.Visible = false
 	Notifications.Visible = true
-	yogurt.Enabled = true
+	YOGURT.Enabled = true
 
 	task.wait(0.5)
 	TweenService:Create(Main, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0}):Play()
@@ -1973,12 +2478,22 @@ function yogurtLibrary:CreateWindow(Settings)
 	Elements.Template.Visible = false
 
 	Elements.UIPageLayout.FillDirection = Enum.FillDirection.Horizontal
+	Elements.UIPageLayout.ScrollWheelInputEnabled = false
+	Elements.UIPageLayout.GamepadInputEnabled = false
+	Elements.UIPageLayout.TouchInputEnabled = false
 	TabList.Template.Visible = false
 
 	-- Tab
 	local FirstTab = false
 	local Window = {}
+	local siaTabCount = 0
 	function Window:CreateTab(Name, Image, Ext)
+		local siaTab = nil
+		if not Ext then
+			siaTabCount += 1
+			siaTab = siaTabCount
+			siaCall("tabName", siaTab, Name)
+		end
 		local SDone = false
 		local TabButton = TabList.Template:Clone()
 		TabButton.Name = Name
@@ -1988,15 +2503,10 @@ function yogurtLibrary:CreateWindow(Settings)
 		TabButton.Size = UDim2.new(0, TabButton.Title.TextBounds.X + 30, 0, 30)
 
 		if Image and Image ~= 0 then
-			if typeof(Image) == 'string' and Icons then
-				local asset = getIcon(Image)
-
-				TabButton.Image.Image = 'rbxassetid://'..asset.id
-				TabButton.Image.ImageRectOffset = asset.imageRectOffset
-				TabButton.Image.ImageRectSize = asset.imageRectSize
-			else
-				TabButton.Image.Image = getAssetUri(Image)
-			end
+			local img, rectOffset, rectSize = resolveIcon(Image)
+			TabButton.Image.Image = img
+			if rectOffset then TabButton.Image.ImageRectOffset = rectOffset end
+			if rectSize then TabButton.Image.ImageRectSize = rectSize end
 
 			TabButton.Title.AnchorPoint = Vector2.new(0, 0.5)
 			TabButton.Title.Position = UDim2.new(0, 37, 0.5, 0)
@@ -2019,7 +2529,7 @@ function yogurtLibrary:CreateWindow(Settings)
 		TabPage.Name = Name
 		TabPage.Visible = true
 
-		TabPage.LayoutOrder = #Elements:GetChildren() or Ext and 10000
+		TabPage.LayoutOrder = Ext and 10000 or #Elements:GetChildren()
 
 		for _, TemplateElement in ipairs(TabPage:GetChildren()) do
 			if TemplateElement.ClassName == "Frame" and TemplateElement.Name ~= "Placeholder" then
@@ -2059,6 +2569,7 @@ function yogurtLibrary:CreateWindow(Settings)
 			TweenService:Create(TabButton.UIStroke, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {Transparency = 0.5}):Play()
 		elseif not Ext then
 			FirstTab = Name
+			siaCurrentTab = siaTab
 			TabButton.BackgroundColor3 = SelectedTheme.TabBackgroundSelected
 			TabButton.Image.ImageColor3 = SelectedTheme.SelectedTabTextColor
 			TabButton.Title.TextColor3 = SelectedTheme.SelectedTabTextColor
@@ -2070,6 +2581,10 @@ function yogurtLibrary:CreateWindow(Settings)
 
 		TabButton.Interact.MouseButton1Click:Connect(function()
 			if Minimised then return end
+			if siaTab and siaCurrentTab ~= siaTab then
+				siaCurrentTab = siaTab
+				siaCall("tab", siaTab)
+			end
 			TweenService:Create(TabButton, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0}):Play()
 			TweenService:Create(TabButton.UIStroke, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 			TweenService:Create(TabButton.Title, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {TextTransparency = 0}):Play()
@@ -2100,6 +2615,7 @@ function yogurtLibrary:CreateWindow(Settings)
 		-- Button
 		function Tab:CreateButton(ButtonSettings)
 			local ButtonValue = {}
+			local siaHandle = siaElement("button", ButtonSettings.Name, siaTab)
 
 			local Button = Elements.Template.Button:Clone()
 			Button.Name = ButtonSettings.Name
@@ -2117,9 +2633,11 @@ function yogurtLibrary:CreateWindow(Settings)
 
 
 			Button.Interact.MouseButton1Click:Connect(function()
+				siaUsed(siaHandle, "press")
 				local Success, Response = pcall(ButtonSettings.Callback)
-				-- Prevents animation from trying to play if the button's callback called yogurtLibrary:Destroy()
-				if yogurtDestroyed then
+				if not Success then siaError(siaHandle) end
+				-- Prevents animation from trying to play if the button's callback called YOGURTLibrary:Destroy()
+				if YOGURTDestroyed then
 					return
 				end
 				if not Success then
@@ -2127,8 +2645,8 @@ function yogurtLibrary:CreateWindow(Settings)
 					TweenService:Create(Button.ElementIndicator, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
 					TweenService:Create(Button.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 					Button.Title.Text = "Callback Error"
-					print("yogurt | "..ButtonSettings.Name.." Callback Error " ..tostring(Response))
-					warn('Check docs.sirius.menu for help with yogurt specific development.')
+					print("YOGURT | "..ButtonSettings.Name.." Callback Error " ..tostring(Response))
+					warn('Check docs.sirius.menu for help with YOGURT specific development.')
 					task.wait(0.5)
 					Button.Title.Text = ButtonSettings.Name
 					TweenService:Create(Button, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
@@ -2169,6 +2687,7 @@ function yogurtLibrary:CreateWindow(Settings)
 		-- ColorPicker
 		function Tab:CreateColorPicker(ColorPickerSettings) -- by Throit
 			ColorPickerSettings.Type = "ColorPicker"
+			local siaHandle = siaElement("colorpicker", ColorPickerSettings.Name, siaTab)
 			local ColorPicker = Elements.Template.ColorPicker:Clone()
 			local Background = ColorPicker.CPBackground
 			local Display = Background.Display
@@ -2202,7 +2721,6 @@ function yogurtLibrary:CreateWindow(Settings)
 
 			local opened = false 
 			local mouse = Players.LocalPlayer:GetMouse()
-			Main.Image = "http://www.roblox.com/asset/?id=11415645739"
 			local mainDragging = false 
 			local sliderDragging = false 
 			ColorPicker.Interact.MouseButton1Down:Connect(function()
@@ -2226,7 +2744,7 @@ function yogurtLibrary:CreateWindow(Settings)
 					TweenService:Create(ColorPicker.HexInput, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {Position = UDim2.new(0, 17, 0, 73)}):Play()
 					TweenService:Create(ColorPicker.Interact, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Size = UDim2.new(0.574, 0, 1, 0)}):Play()
 					TweenService:Create(Main.MainPoint, TweenInfo.new(0.2, Enum.EasingStyle.Exponential), {ImageTransparency = 0}):Play()
-					TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Exponential), {ImageTransparency = SelectedTheme ~= yogurtLibrary.Theme.Default and 0.25 or 0.1}):Play()
+					TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Exponential), {ImageTransparency = SelectedTheme ~= YOGURTLibrary.Theme.Default and 0.25 or 0.1}):Play()
 					TweenService:Create(Background, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundTransparency = 0}):Play()
 				else
 					opened = false
@@ -2244,7 +2762,8 @@ function yogurtLibrary:CreateWindow(Settings)
 
 			end)
 
-			UserInputService.InputEnded:Connect(function(input, gameProcessed) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then 
+			local colorPickerInputConnection = UserInputService.InputEnded:Connect(function(input, gameProcessed) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+					if mainDragging or sliderDragging then siaUsed(siaHandle, "set") end
 					mainDragging = false
 					sliderDragging = false
 				end end)
@@ -2288,6 +2807,7 @@ function yogurtLibrary:CreateWindow(Settings)
 			end
 			setDisplay()
 			ColorPicker.HexInput.InputBox.FocusLost:Connect(function()
+				siaUsed(siaHandle, "set")
 				if not pcall(function()
 						local r, g, b = string.match(ColorPicker.HexInput.InputBox.Text, "^#?(%w%w)(%w%w)(%w%w)$")
 						local rgbColor = Color3.fromRGB(tonumber(r, 16),tonumber(g, 16), tonumber(b, 16))
@@ -2300,8 +2820,6 @@ function yogurtLibrary:CreateWindow(Settings)
 					ColorPicker.HexInput.InputBox.Text = hex 
 				end
 				pcall(function()ColorPickerSettings.Callback(Color3.fromHSV(h,s,v))end)
-				local r,g,b = math.floor((h*255)+0.5),math.floor((s*255)+0.5),math.floor((v*255)+0.5)
-				ColorPickerSettings.Color = Color3.fromRGB(r,g,b)
 				if not ColorPickerSettings.Ext then
 					SaveConfiguration()
 				end
@@ -2312,36 +2830,38 @@ function yogurtLibrary:CreateWindow(Settings)
 				local color = Color3.fromHSV(h,s,v) 
 				local oldR,oldG,oldB = math.floor((color.R*255)+0.5),math.floor((color.G*255)+0.5),math.floor((color.B*255)+0.5)
 				local save 
+				if value then value = math.clamp(value,0,255) end
 				if toChange == "R" then save = oldR;oldR = value elseif toChange == "G" then save = oldG;oldG = value else save = oldB;oldB = value end
 				if value then 
-					value = math.clamp(value,0,255)
 					h,s,v = Color3.fromRGB(oldR,oldG,oldB):ToHSV()
 
 					setDisplay()
 				else 
 					box.Text = tostring(save)
 				end
-				local r,g,b = math.floor((h*255)+0.5),math.floor((s*255)+0.5),math.floor((v*255)+0.5)
-				ColorPickerSettings.Color = Color3.fromRGB(r,g,b)
+				ColorPickerSettings.Color = Color3.fromHSV(h,s,v)
 				if not ColorPickerSettings.Ext then
-					SaveConfiguration(ColorPickerSettings.Flag..'\n'..tostring(ColorPickerSettings.Color))
+					SaveConfiguration()
 				end
 			end
 			ColorPicker.RGB.RInput.InputBox.FocusLost:connect(function()
 				rgbBoxes(ColorPicker.RGB.RInput.InputBox,"R")
+				siaUsed(siaHandle, "set")
 				pcall(function()ColorPickerSettings.Callback(Color3.fromHSV(h,s,v))end)
 			end)
 			ColorPicker.RGB.GInput.InputBox.FocusLost:connect(function()
 				rgbBoxes(ColorPicker.RGB.GInput.InputBox,"G")
+				siaUsed(siaHandle, "set")
 				pcall(function()ColorPickerSettings.Callback(Color3.fromHSV(h,s,v))end)
 			end)
 			ColorPicker.RGB.BInput.InputBox.FocusLost:connect(function()
 				rgbBoxes(ColorPicker.RGB.BInput.InputBox,"B")
+				siaUsed(siaHandle, "set")
 				pcall(function()ColorPickerSettings.Callback(Color3.fromHSV(h,s,v))end)
 			end)
 
-			RunService.RenderStepped:connect(function()
-				if mainDragging then 
+			local colorPickerRenderConnection = RunService.RenderStepped:connect(function()
+				if mainDragging then
 					local localX = math.clamp(mouse.X-Main.AbsolutePosition.X,0,Main.AbsoluteSize.X)
 					local localY = math.clamp(mouse.Y-Main.AbsolutePosition.Y,0,Main.AbsoluteSize.Y)
 					Main.MainPoint.Position = UDim2.new(0,localX-Main.MainPoint.AbsoluteSize.X/2,0,localY-Main.MainPoint.AbsoluteSize.Y/2)
@@ -2384,17 +2904,43 @@ function yogurtLibrary:CreateWindow(Settings)
 				end
 			end)
 
+			ColorPicker.Destroying:Connect(function()
+				if colorPickerRenderConnection then
+					colorPickerRenderConnection:Disconnect()
+				end
+				if colorPickerInputConnection then
+					colorPickerInputConnection:Disconnect()
+				end
+			end)
+
 			if Settings.ConfigurationSaving then
 				if Settings.ConfigurationSaving.Enabled and ColorPickerSettings.Flag then
-					yogurtLibrary.Flags[ColorPickerSettings.Flag] = ColorPickerSettings
+					registerFlag(ColorPickerSettings)
 				end
 			end
 
+			local runningSetCallback = false
+			local savePending = false
 			function ColorPickerSettings:Set(RGBColor)
 				ColorPickerSettings.Color = RGBColor
 				h,s,v = ColorPickerSettings.Color:ToHSV()
 				color = Color3.fromHSV(h,s,v)
 				setDisplay()
+
+				-- Scripts call Set every frame for rainbow effects, so write the file once a second at most
+				if not ColorPickerSettings.Ext and not savePending then
+					savePending = true
+					task.delay(1, function()
+						savePending = false
+						pcall(SaveConfiguration)
+					end)
+				end
+				-- A callback that calls Set again only updates the colour
+				if not runningSetCallback then
+					runningSetCallback = true
+					task.spawn(pcall, function() ColorPickerSettings.Callback(RGBColor) end)
+					runningSetCallback = false
+				end
 			end
 
 			ColorPicker.MouseEnter:Connect(function()
@@ -2405,7 +2951,7 @@ function yogurtLibrary:CreateWindow(Settings)
 				TweenService:Create(ColorPicker, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
 			end)
 
-			yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+			YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 				for _, rgbinput in ipairs(ColorPicker.RGB:GetChildren()) do
 					if rgbinput:IsA("Frame") then
 						rgbinput.BackgroundColor3 = SelectedTheme.InputBackground
@@ -2422,6 +2968,7 @@ function yogurtLibrary:CreateWindow(Settings)
 
 		-- Section
 		function Tab:CreateSection(SectionName)
+			siaCall("section", siaTab or 0, SectionName)
 
 			local SectionValue = {}
 
@@ -2461,6 +3008,7 @@ function yogurtLibrary:CreateWindow(Settings)
 
 			function DividerValue:Set(Value)
 				Divider.Visible = Value
+				Divider:SetAttribute("Hidden", not Value)
 			end
 
 			return DividerValue
@@ -2479,37 +3027,17 @@ function yogurtLibrary:CreateWindow(Settings)
 			Label.UIStroke.Color = Color or SelectedTheme.SecondaryElementStroke
 
 			if Icon then
-				if typeof(Icon) == 'string' and Icons then
-					local asset = getIcon(Icon)
-
-					Label.Icon.Image = 'rbxassetid://'..asset.id
-					Label.Icon.ImageRectOffset = asset.imageRectOffset
-					Label.Icon.ImageRectSize = asset.imageRectSize
-				else
-					Label.Icon.Image = getAssetUri(Icon)
-				end
+				local img, rectOffset, rectSize = resolveIcon(Icon)
+				Label.Icon.Image = img
+				if rectOffset then Label.Icon.ImageRectOffset = rectOffset end
+				if rectSize then Label.Icon.ImageRectSize = rectSize end
 			else
-				Label.Icon.Image = "rbxassetid://" .. 0
+				Label.Icon.Image = ""
 			end
 
 			if Icon and Label:FindFirstChild('Icon') then
 				Label.Title.Position = UDim2.new(0, 45, 0.5, 0)
 				Label.Title.Size = UDim2.new(1, -100, 0, 14)
-
-				if Icon then
-					if typeof(Icon) == 'string' and Icons then
-						local asset = getIcon(Icon)
-
-						Label.Icon.Image = 'rbxassetid://'..asset.id
-						Label.Icon.ImageRectOffset = asset.imageRectOffset
-						Label.Icon.ImageRectSize = asset.imageRectSize
-					else
-						Label.Icon.Image = getAssetUri(Icon)
-					end
-				else
-					Label.Icon.Image = "rbxassetid://" .. 0
-				end
-
 				Label.Icon.Visible = true
 			end
 
@@ -2518,10 +3046,14 @@ function yogurtLibrary:CreateWindow(Settings)
 			Label.UIStroke.Transparency = 1
 			Label.Title.TextTransparency = 1
 
+			Label:SetAttribute("BackgroundTransparencyTarget", Color and 0.8 or 0)
+			Label:SetAttribute("UIStrokeTransparencyTarget", Color and 0.7 or 0)
+			Label:SetAttribute("TitleTextTransparencyTarget", Color and 0.2 or 0)
+
 			TweenService:Create(Label, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {BackgroundTransparency = Color and 0.8 or 0}):Play()
 			TweenService:Create(Label.UIStroke, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {Transparency = Color and 0.7 or 0}):Play()
 			TweenService:Create(Label.Icon, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {ImageTransparency = 0.2}):Play()
-			TweenService:Create(Label.Title, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {TextTransparency = Color and 0.2 or 0}):Play()	
+			TweenService:Create(Label.Title, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {TextTransparency = Color and 0.2 or 0}):Play()
 
 			function LabelValue:Set(NewLabel, Icon, Color)
 				Label.Title.Text = NewLabel
@@ -2535,25 +3067,16 @@ function yogurtLibrary:CreateWindow(Settings)
 					Label.Title.Position = UDim2.new(0, 45, 0.5, 0)
 					Label.Title.Size = UDim2.new(1, -100, 0, 14)
 
-					if Icon then
-						if typeof(Icon) == 'string' and Icons then
-							local asset = getIcon(Icon)
-
-							Label.Icon.Image = 'rbxassetid://'..asset.id
-							Label.Icon.ImageRectOffset = asset.imageRectOffset
-							Label.Icon.ImageRectSize = asset.imageRectSize
-						else
-							Label.Icon.Image = getAssetUri(Icon)
-						end
-					else
-						Label.Icon.Image = "rbxassetid://" .. 0
-					end
+					local img, rectOffset, rectSize = resolveIcon(Icon)
+					Label.Icon.Image = img
+					if rectOffset then Label.Icon.ImageRectOffset = rectOffset end
+					if rectSize then Label.Icon.ImageRectSize = rectSize end
 
 					Label.Icon.Visible = true
 				end
 			end
 
-			yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+			YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 				Label.BackgroundColor3 = IgnoreTheme and (Color or Label.BackgroundColor3) or SelectedTheme.SecondaryElementBackground
 				Label.UIStroke.Color = IgnoreTheme and (Color or Label.BackgroundColor3) or SelectedTheme.SecondaryElementStroke
 			end)
@@ -2589,7 +3112,7 @@ function yogurtLibrary:CreateWindow(Settings)
 				Paragraph.Content.Text = NewParagraphSettings.Content
 			end
 
-			yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+			YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 				Paragraph.BackgroundColor3 = SelectedTheme.SecondaryElementBackground
 				Paragraph.UIStroke.Color = SelectedTheme.SecondaryElementStroke
 			end)
@@ -2599,6 +3122,7 @@ function yogurtLibrary:CreateWindow(Settings)
 
 		-- Input
 		function Tab:CreateInput(InputSettings)
+			local siaHandle = siaElement("input", InputSettings.Name, siaTab)
 			local Input = Elements.Template.Input:Clone()
 			Input.Name = InputSettings.Name
 			Input.Title.Text = InputSettings.Name
@@ -2622,17 +3146,24 @@ function yogurtLibrary:CreateWindow(Settings)
 			Input.InputFrame.Size = UDim2.new(0, Input.InputFrame.InputBox.TextBounds.X + 24, 0, 30)
 
 			Input.InputFrame.InputBox.FocusLost:Connect(function()
+				siaUsed(siaHandle, "set")
+				local text = Input.InputFrame.InputBox.Text
+				InputSettings.CurrentValue = text
+				if not InputSettings.Ext then
+					pcall(SaveConfiguration)
+				end
+
 				local Success, Response = pcall(function()
-					InputSettings.Callback(Input.InputFrame.InputBox.Text)
-					InputSettings.CurrentValue = Input.InputFrame.InputBox.Text
+					InputSettings.Callback(text)
 				end)
 
 				if not Success then
+					siaError(siaHandle)
 					TweenService:Create(Input, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
 					TweenService:Create(Input.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 					Input.Title.Text = "Callback Error"
-					print("yogurt | "..InputSettings.Name.." Callback Error " ..tostring(Response))
-					warn('Check docs.sirius.menu for help with yogurt specific development.')
+					print("YOGURT | "..InputSettings.Name.." Callback Error " ..tostring(Response))
+					warn('Check docs.sirius.menu for help with YOGURT specific development.')
 					task.wait(0.5)
 					Input.Title.Text = InputSettings.Name
 					TweenService:Create(Input, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
@@ -2641,10 +3172,6 @@ function yogurtLibrary:CreateWindow(Settings)
 
 				if InputSettings.RemoveTextAfterFocusLost then
 					Input.InputFrame.InputBox.Text = ""
-				end
-
-				if not InputSettings.Ext then
-					SaveConfiguration()
 				end
 			end)
 
@@ -2664,22 +3191,22 @@ function yogurtLibrary:CreateWindow(Settings)
 				Input.InputFrame.InputBox.Text = text
 				InputSettings.CurrentValue = text
 
+				if not InputSettings.Ext then
+					pcall(SaveConfiguration)
+				end
 				local Success, Response = pcall(function()
 					InputSettings.Callback(text)
 				end)
 
-				if not InputSettings.Ext then
-					SaveConfiguration()
-				end
 			end
 
 			if Settings.ConfigurationSaving then
 				if Settings.ConfigurationSaving.Enabled and InputSettings.Flag then
-					yogurtLibrary.Flags[InputSettings.Flag] = InputSettings
+					registerFlag(InputSettings)
 				end
 			end
 
-			yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+			YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 				Input.InputFrame.BackgroundColor3 = SelectedTheme.InputBackground
 				Input.InputFrame.UIStroke.Color = SelectedTheme.InputStroke
 			end)
@@ -2689,6 +3216,7 @@ function yogurtLibrary:CreateWindow(Settings)
 
 		-- Dropdown
 		function Tab:CreateDropdown(DropdownSettings)
+			local siaHandle = siaElement("dropdown", DropdownSettings.Name, siaTab)
 			local Dropdown = Elements.Template.Dropdown:Clone()
 			if string.find(DropdownSettings.Name,"closed") then
 				Dropdown.Name = "Dropdown"
@@ -2863,21 +3391,33 @@ function yogurtLibrary:CreateWindow(Settings)
 						end
 
 
-						local Success, Response = pcall(function()
-							DropdownSettings.Callback(DropdownSettings.CurrentOption)
-						end)
+						-- the option's place in the list, 0 for the first and 1 for the last
+						local position = table.find(DropdownSettings.Options, Option) or 1
+						siaUsed(siaHandle, "pick", (position - 1) / math.max(#DropdownSettings.Options - 1, 1))
 
-						if not Success then
-							TweenService:Create(Dropdown, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
-							TweenService:Create(Dropdown.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
-							Dropdown.Title.Text = "Callback Error"
-							print("yogurt | "..DropdownSettings.Name.." Callback Error " ..tostring(Response))
-							warn('Check docs.sirius.menu for help with yogurt specific development.')
-							task.wait(0.5)
-							Dropdown.Title.Text = DropdownSettings.Name
-							TweenService:Create(Dropdown, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
-							TweenService:Create(Dropdown.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
+						if not DropdownSettings.Ext then
+							pcall(SaveConfiguration)
 						end
+
+						-- Its own thread, so a callback that waits does not hold up the window
+						task.spawn(function()
+							local Success, Response = pcall(function()
+								DropdownSettings.Callback(DropdownSettings.CurrentOption)
+							end)
+
+							if not Success then
+								siaError(siaHandle)
+								TweenService:Create(Dropdown, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
+								TweenService:Create(Dropdown.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
+								Dropdown.Title.Text = "Callback Error"
+								print("YOGURT | "..DropdownSettings.Name.." Callback Error " ..tostring(Response))
+								warn('Check docs.sirius.menu for help with YOGURT specific development.')
+								task.wait(0.5)
+								Dropdown.Title.Text = DropdownSettings.Name
+								TweenService:Create(Dropdown, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
+								TweenService:Create(Dropdown.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
+							end
+						end)
 
 						for _, droption in ipairs(Dropdown.List:GetChildren()) do
 							if droption.ClassName == "Frame" and droption.Name ~= "Placeholder" and not table.find(DropdownSettings.CurrentOption, droption.Name) then
@@ -2900,13 +3440,13 @@ function yogurtLibrary:CreateWindow(Settings)
 							Dropdown.List.Visible = false
 						end
 						Debounce = false
-						if not DropdownSettings.Ext then
-							SaveConfiguration()
-						end
 					end)
 
-					yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+					local themeConnection = YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 						DropdownOption.UIStroke.Color = SelectedTheme.ElementStroke
+					end)
+					DropdownOption.Destroying:Connect(function()
+						themeConnection:Disconnect()
 					end)
 				end
 			end
@@ -2920,12 +3460,15 @@ function yogurtLibrary:CreateWindow(Settings)
 						droption.BackgroundColor3 = SelectedTheme.DropdownSelected
 					end
 
-					yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+					local themeConnection = YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 						if not table.find(DropdownSettings.CurrentOption, droption.Name) then
 							droption.BackgroundColor3 = SelectedTheme.DropdownUnselected
 						else
 							droption.BackgroundColor3 = SelectedTheme.DropdownSelected
 						end
+					end)
+					droption.Destroying:Connect(function()
+						themeConnection:Disconnect()
 					end)
 				end
 			end
@@ -2961,8 +3504,8 @@ function yogurtLibrary:CreateWindow(Settings)
 					TweenService:Create(Dropdown, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
 					TweenService:Create(Dropdown.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 					Dropdown.Title.Text = "Callback Error"
-					print("yogurt | "..DropdownSettings.Name.." Callback Error " ..tostring(Response))
-					warn('Check docs.sirius.menu for help with yogurt specific development.')
+					print("YOGURT | "..DropdownSettings.Name.." Callback Error " ..tostring(Response))
+					warn('Check docs.sirius.menu for help with YOGURT specific development.')
 					task.wait(0.5)
 					Dropdown.Title.Text = DropdownSettings.Name
 					TweenService:Create(Dropdown, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
@@ -2989,15 +3532,39 @@ function yogurtLibrary:CreateWindow(Settings)
 					end
 				end
 				SetDropdownOptions()
+
+				-- Apply selected/unselected background colors to new options
+				for _, droption in ipairs(Dropdown.List:GetChildren()) do
+					if droption.ClassName == "Frame" and droption.Name ~= "Placeholder" then
+						if not table.find(DropdownSettings.CurrentOption, droption.Name) then
+							droption.BackgroundColor3 = SelectedTheme.DropdownUnselected
+						else
+							droption.BackgroundColor3 = SelectedTheme.DropdownSelected
+						end
+					end
+				end
+
+				-- If the dropdown is currently open, make new options visible immediately
+				if Dropdown.List.Visible then
+					for _, DropdownOpt in ipairs(Dropdown.List:GetChildren()) do
+						if DropdownOpt.ClassName == "Frame" and DropdownOpt.Name ~= "Placeholder" then
+							DropdownOpt.BackgroundTransparency = 0
+							DropdownOpt.Title.TextTransparency = 0
+							if not table.find(DropdownSettings.CurrentOption, DropdownOpt.Name) then
+								DropdownOpt.UIStroke.Transparency = 0
+							end
+						end
+					end
+				end
 			end
 
 			if Settings.ConfigurationSaving then
 				if Settings.ConfigurationSaving.Enabled and DropdownSettings.Flag then
-					yogurtLibrary.Flags[DropdownSettings.Flag] = DropdownSettings
+					registerFlag(DropdownSettings)
 				end
 			end
 
-			yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+			YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 				Dropdown.Toggle.ImageColor3 = SelectedTheme.TextColor
 				TweenService:Create(Dropdown, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
 			end)
@@ -3007,6 +3574,7 @@ function yogurtLibrary:CreateWindow(Settings)
 
 		-- Keybind
 		function Tab:CreateKeybind(KeybindSettings)
+			local siaHandle = siaElement("keybind", KeybindSettings.Name, siaTab)
 			local CheckingForKey = false
 			local Keybind = Elements.Template.Keybind:Clone()
 			Keybind.Name = KeybindSettings.Name
@@ -3050,7 +3618,8 @@ function yogurtLibrary:CreateWindow(Settings)
 				TweenService:Create(Keybind, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
 			end)
 
-			UserInputService.InputBegan:Connect(function(input, processed)
+			local connection = UserInputService.InputBegan:Connect(function(input, processed)
+				if YOGURTDestroyed then return end
 				if CheckingForKey then
 					if input.KeyCode ~= Enum.KeyCode.Unknown then
 						local SplitMessage = string.split(tostring(input.KeyCode), ".")
@@ -3058,6 +3627,7 @@ function yogurtLibrary:CreateWindow(Settings)
 						Keybind.KeybindFrame.KeybindBox.Text = tostring(NewKeyNoEnum)
 						KeybindSettings.CurrentKeybind = tostring(NewKeyNoEnum)
 						Keybind.KeybindFrame.KeybindBox:ReleaseFocus()
+						siaUsed(siaHandle, "bind")
 						if not KeybindSettings.Ext then
 							SaveConfiguration()
 						end
@@ -3067,6 +3637,7 @@ function yogurtLibrary:CreateWindow(Settings)
 						end
 					end
 				elseif not KeybindSettings.CallOnChange and KeybindSettings.CurrentKeybind ~= nil and (input.KeyCode == Enum.KeyCode[KeybindSettings.CurrentKeybind] and not processed) then -- Test
+					siaUsed(siaHandle, "press")
 					local Held = true
 					local Connection
 					Connection = input.Changed:Connect(function(prop)
@@ -3079,11 +3650,12 @@ function yogurtLibrary:CreateWindow(Settings)
 					if not KeybindSettings.HoldToInteract then
 						local Success, Response = pcall(KeybindSettings.Callback)
 						if not Success then
+							siaError(siaHandle)
 							TweenService:Create(Keybind, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
 							TweenService:Create(Keybind.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 							Keybind.Title.Text = "Callback Error"
-							print("yogurt | "..KeybindSettings.Name.." Callback Error " ..tostring(Response))
-							warn('Check docs.sirius.menu for help with yogurt specific development.')
+							print("YOGURT | "..KeybindSettings.Name.." Callback Error " ..tostring(Response))
+							warn('Check docs.sirius.menu for help with YOGURT specific development.')
 							task.wait(0.5)
 							Keybind.Title.Text = KeybindSettings.Name
 							TweenService:Create(Keybind, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
@@ -3094,16 +3666,17 @@ function yogurtLibrary:CreateWindow(Settings)
 						if Held then
 							local Loop; Loop = RunService.Stepped:Connect(function()
 								if not Held then
-									KeybindSettings.Callback(false) -- maybe pcall this
 									Loop:Disconnect()
+									pcall(KeybindSettings.Callback, false)
 								else
-									KeybindSettings.Callback(true) -- maybe pcall this
+									pcall(KeybindSettings.Callback, true)
 								end
 							end)
 						end
 					end
 				end
 			end)
+			table.insert(keybindConnections, connection)
 
 			Keybind.KeybindFrame.KeybindBox:GetPropertyChangedSignal("Text"):Connect(function()
 				TweenService:Create(Keybind.KeybindFrame, TweenInfo.new(0.55, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new(0, Keybind.KeybindFrame.KeybindBox.TextBounds.X + 24, 0, 30)}):Play()
@@ -3124,11 +3697,11 @@ function yogurtLibrary:CreateWindow(Settings)
 
 			if Settings.ConfigurationSaving then
 				if Settings.ConfigurationSaving.Enabled and KeybindSettings.Flag then
-					yogurtLibrary.Flags[KeybindSettings.Flag] = KeybindSettings
+					registerFlag(KeybindSettings)
 				end
 			end
 
-			yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+			YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 				Keybind.KeybindFrame.BackgroundColor3 = SelectedTheme.InputBackground
 				Keybind.KeybindFrame.UIStroke.Color = SelectedTheme.InputStroke
 			end)
@@ -3139,6 +3712,8 @@ function yogurtLibrary:CreateWindow(Settings)
 		-- Toggle
 		function Tab:CreateToggle(ToggleSettings)
 			local ToggleValue = {}
+			local siaHandle = siaElement("toggle", ToggleSettings.Name, siaTab)
+			siaSetState(siaHandle, if ToggleSettings.CurrentValue == true then 1 else 0)
 
 			local Toggle = Elements.Template.Toggle:Clone()
 			Toggle.Name = ToggleSettings.Name
@@ -3151,7 +3726,7 @@ function yogurtLibrary:CreateWindow(Settings)
 			Toggle.Title.TextTransparency = 1
 			Toggle.Switch.BackgroundColor3 = SelectedTheme.ToggleBackground
 
-			if SelectedTheme ~= yogurtLibrary.Theme.Default then
+			if SelectedTheme ~= YOGURTLibrary.Theme.Default then
 				Toggle.Switch.Shadow.Visible = false
 			end
 
@@ -3202,6 +3777,10 @@ function yogurtLibrary:CreateWindow(Settings)
 					TweenService:Create(Toggle.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()		
 				end
 
+				siaUsed(siaHandle, if ToggleSettings.CurrentValue then "on" else "off", if ToggleSettings.CurrentValue then 1 else 0)
+				if not ToggleSettings.Ext then
+					pcall(SaveConfiguration)
+				end
 				local Success, Response = pcall(function()
 					if debugX then warn('Running toggle \''..ToggleSettings.Name..'\' (Interact)') end
 
@@ -3209,20 +3788,18 @@ function yogurtLibrary:CreateWindow(Settings)
 				end)
 
 				if not Success then
+					siaError(siaHandle)
 					TweenService:Create(Toggle, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
 					TweenService:Create(Toggle.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 					Toggle.Title.Text = "Callback Error"
-					print("yogurt | "..ToggleSettings.Name.." Callback Error " ..tostring(Response))
-					warn('Check docs.sirius.menu for help with yogurt specific development.')
+					print("YOGURT | "..ToggleSettings.Name.." Callback Error " ..tostring(Response))
+					warn('Check docs.sirius.menu for help with YOGURT specific development.')
 					task.wait(0.5)
 					Toggle.Title.Text = ToggleSettings.Name
 					TweenService:Create(Toggle, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
 					TweenService:Create(Toggle.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
 				end
 
-				if not ToggleSettings.Ext then
-					SaveConfiguration()
-				end
 			end)
 
 			function ToggleSettings:Set(NewToggleValue)
@@ -3252,6 +3829,10 @@ function yogurtLibrary:CreateWindow(Settings)
 					TweenService:Create(Toggle.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()	
 				end
 
+				siaSetState(siaHandle, if ToggleSettings.CurrentValue then 1 else 0)
+				if not ToggleSettings.Ext then
+					pcall(SaveConfiguration)
+				end
 				local Success, Response = pcall(function()
 					if debugX then warn('Running toggle \''..ToggleSettings.Name..'\' (:Set)') end
 
@@ -3259,35 +3840,33 @@ function yogurtLibrary:CreateWindow(Settings)
 				end)
 
 				if not Success then
+					siaError(siaHandle)
 					TweenService:Create(Toggle, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
 					TweenService:Create(Toggle.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 					Toggle.Title.Text = "Callback Error"
-					print("yogurt | "..ToggleSettings.Name.." Callback Error " ..tostring(Response))
-					warn('Check docs.sirius.menu for help with yogurt specific development.')
+					print("YOGURT | "..ToggleSettings.Name.." Callback Error " ..tostring(Response))
+					warn('Check docs.sirius.menu for help with YOGURT specific development.')
 					task.wait(0.5)
 					Toggle.Title.Text = ToggleSettings.Name
 					TweenService:Create(Toggle, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
 					TweenService:Create(Toggle.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
 				end
 
-				if not ToggleSettings.Ext then
-					SaveConfiguration()
-				end
 			end
 
 			if not ToggleSettings.Ext then
 				if Settings.ConfigurationSaving then
 					if Settings.ConfigurationSaving.Enabled and ToggleSettings.Flag then
-						yogurtLibrary.Flags[ToggleSettings.Flag] = ToggleSettings
+						registerFlag(ToggleSettings)
 					end
 				end
 			end
 
 
-			yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+			YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 				Toggle.Switch.BackgroundColor3 = SelectedTheme.ToggleBackground
 
-				if SelectedTheme ~= yogurtLibrary.Theme.Default then
+				if SelectedTheme ~= YOGURTLibrary.Theme.Default then
 					Toggle.Switch.Shadow.Visible = false
 				end
 
@@ -3310,6 +3889,13 @@ function yogurtLibrary:CreateWindow(Settings)
 		-- Slider
 		function Tab:CreateSlider(SliderSettings)
 			local SLDragging = false
+			local siaHandle = siaElement("slider", SliderSettings.Name, siaTab)
+			-- where a value sits in the slider's range, 0..1
+			local function siaPosition(value: number): number
+				local span = SliderSettings.Range[2] - SliderSettings.Range[1]
+				return if span > 0 then (value - SliderSettings.Range[1]) / span else 0
+			end
+			siaSetState(siaHandle, siaPosition(SliderSettings.CurrentValue))
 			local Slider = Elements.Template.Slider:Clone()
 			Slider.Name = SliderSettings.Name
 			Slider.Title.Text = SliderSettings.Name
@@ -3320,7 +3906,7 @@ function yogurtLibrary:CreateWindow(Settings)
 			Slider.UIStroke.Transparency = 1
 			Slider.Title.TextTransparency = 1
 
-			if SelectedTheme ~= yogurtLibrary.Theme.Default then
+			if SelectedTheme ~= YOGURTLibrary.Theme.Default then
 				Slider.Main.Shadow.Visible = false
 			end
 
@@ -3333,7 +3919,7 @@ function yogurtLibrary:CreateWindow(Settings)
 			TweenService:Create(Slider.UIStroke, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
 			TweenService:Create(Slider.Title, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {TextTransparency = 0}):Play()	
 
-			Slider.Main.Progress.Size =	UDim2.new(0, Slider.Main.AbsoluteSize.X * ((SliderSettings.CurrentValue + SliderSettings.Range[1]) / (SliderSettings.Range[2] - SliderSettings.Range[1])) > 5 and Slider.Main.AbsoluteSize.X * (SliderSettings.CurrentValue / (SliderSettings.Range[2] - SliderSettings.Range[1])) or 5, 1, 0)
+			Slider.Main.Progress.Size =	UDim2.new(0, Slider.Main.AbsoluteSize.X * ((SliderSettings.CurrentValue - SliderSettings.Range[1]) / (SliderSettings.Range[2] - SliderSettings.Range[1])) > 5 and Slider.Main.AbsoluteSize.X * ((SliderSettings.CurrentValue - SliderSettings.Range[1]) / (SliderSettings.Range[2] - SliderSettings.Range[1])) or 5, 1, 0)
 
 			if not SliderSettings.Suffix then
 				Slider.Main.Information.Text = tostring(SliderSettings.CurrentValue)
@@ -3359,6 +3945,7 @@ function yogurtLibrary:CreateWindow(Settings)
 
 			Slider.Main.Interact.InputEnded:Connect(function(Input) 
 				if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then 
+					if SLDragging then siaUsed(siaHandle, "set", siaPosition(SliderSettings.CurrentValue)) end
 					TweenService:Create(Slider.Main.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0.4}):Play()
 					TweenService:Create(Slider.Main.Progress.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0.3}):Play()
 					SLDragging = false 
@@ -3404,6 +3991,11 @@ function yogurtLibrary:CreateWindow(Settings)
 						end
 
 						if SliderSettings.CurrentValue ~= NewValue then
+							siaSetState(siaHandle, siaPosition(NewValue))
+							SliderSettings.CurrentValue = NewValue
+							if not SliderSettings.Ext then
+								pcall(SaveConfiguration)
+							end
 							local Success, Response = pcall(function()
 								SliderSettings.Callback(NewValue)
 							end)
@@ -3411,17 +4003,13 @@ function yogurtLibrary:CreateWindow(Settings)
 								TweenService:Create(Slider, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
 								TweenService:Create(Slider.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 								Slider.Title.Text = "Callback Error"
-								print("yogurt | "..SliderSettings.Name.." Callback Error " ..tostring(Response))
-								warn('Check docs.sirius.menu for help with yogurt specific development.')
+								siaError(siaHandle)
+								print("YOGURT | "..SliderSettings.Name.." Callback Error " ..tostring(Response))
+								warn('Check docs.sirius.menu for help with YOGURT specific development.')
 								task.wait(0.5)
 								Slider.Title.Text = SliderSettings.Name
 								TweenService:Create(Slider, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
 								TweenService:Create(Slider.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
-							end
-
-							SliderSettings.CurrentValue = NewValue
-							if not SliderSettings.Ext then
-								SaveConfiguration()
 							end
 						end
 					else
@@ -3434,8 +4022,14 @@ function yogurtLibrary:CreateWindow(Settings)
 			function SliderSettings:Set(NewVal)
 				local NewVal = math.clamp(NewVal, SliderSettings.Range[1], SliderSettings.Range[2])
 
-				TweenService:Create(Slider.Main.Progress, TweenInfo.new(0.45, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new(0, Slider.Main.AbsoluteSize.X * ((NewVal + SliderSettings.Range[1]) / (SliderSettings.Range[2] - SliderSettings.Range[1])) > 5 and Slider.Main.AbsoluteSize.X * (NewVal / (SliderSettings.Range[2] - SliderSettings.Range[1])) or 5, 1, 0)}):Play()
+				TweenService:Create(Slider.Main.Progress, TweenInfo.new(0.45, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new(0, Slider.Main.AbsoluteSize.X * ((NewVal - SliderSettings.Range[1]) / (SliderSettings.Range[2] - SliderSettings.Range[1])) > 5 and Slider.Main.AbsoluteSize.X * ((NewVal - SliderSettings.Range[1]) / (SliderSettings.Range[2] - SliderSettings.Range[1])) or 5, 1, 0)}):Play()
 				Slider.Main.Information.Text = tostring(NewVal) .. " " .. (SliderSettings.Suffix or "")
+				siaSetState(siaHandle, siaPosition(NewVal))
+
+				SliderSettings.CurrentValue = NewVal
+				if not SliderSettings.Ext then
+					pcall(SaveConfiguration)
+				end
 
 				local Success, Response = pcall(function()
 					SliderSettings.Callback(NewVal)
@@ -3445,28 +4039,24 @@ function yogurtLibrary:CreateWindow(Settings)
 					TweenService:Create(Slider, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
 					TweenService:Create(Slider.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 1}):Play()
 					Slider.Title.Text = "Callback Error"
-					print("yogurt | "..SliderSettings.Name.." Callback Error " ..tostring(Response))
-					warn('Check docs.sirius.menu for help with yogurt specific development.')
+					siaError(siaHandle)
+					print("YOGURT | "..SliderSettings.Name.." Callback Error " ..tostring(Response))
+					warn('Check docs.sirius.menu for help with YOGURT specific development.')
 					task.wait(0.5)
 					Slider.Title.Text = SliderSettings.Name
 					TweenService:Create(Slider, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.ElementBackground}):Play()
 					TweenService:Create(Slider.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Exponential), {Transparency = 0}):Play()
 				end
-
-				SliderSettings.CurrentValue = NewVal
-				if not SliderSettings.Ext then
-					SaveConfiguration()
-				end
 			end
 
 			if Settings.ConfigurationSaving then
 				if Settings.ConfigurationSaving.Enabled and SliderSettings.Flag then
-					yogurtLibrary.Flags[SliderSettings.Flag] = SliderSettings
+					registerFlag(SliderSettings)
 				end
 			end
 
-			yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
-				if SelectedTheme ~= yogurtLibrary.Theme.Default then
+			YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+				if SelectedTheme ~= YOGURTLibrary.Theme.Default then
 					Slider.Main.Shadow.Visible = false
 				end
 
@@ -3479,7 +4069,7 @@ function yogurtLibrary:CreateWindow(Settings)
 			return SliderSettings
 		end
 
-		yogurt.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
+		YOGURT.Main:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
 			TabButton.UIStroke.Color = SelectedTheme.TabStroke
 
 			if Elements.UIPageLayout.CurrentPage == TabPage then
@@ -3548,9 +4138,9 @@ function yogurtLibrary:CreateWindow(Settings)
 	function Window.ModifyTheme(NewTheme)
 		local success = pcall(ChangeTheme, NewTheme)
 		if not success then
-			yogurtLibrary:Notify({Title = 'Unable to Change Theme', Content = 'We are unable find a theme on file.', Image = 4400704299})
+			YOGURTLibrary:Notify({Title = 'Unable to Change Theme', Content = 'There is no theme with that name.', Image = 4400704299})
 		else
-			yogurtLibrary:Notify({Title = 'Theme Changed', Content = 'Successfully changed theme to '..(typeof(NewTheme) == 'string' and NewTheme or 'Custom Theme')..'.', Image = 4483362748})
+			YOGURTLibrary:Notify({Title = 'Theme Changed', Content = 'Successfully changed theme to '..(typeof(NewTheme) == 'string' and NewTheme or 'Custom Theme')..'.', Image = 4483362748})
 		end
 	end
 
@@ -3558,7 +4148,24 @@ function yogurtLibrary:CreateWindow(Settings)
 		createSettings(Window)
 	end)
 
-	if not success then warn('yogurt had an issue creating settings.') end
+	if not success then warn('YOGURT had an issue creating settings.') end
+
+	task.spawn(startScriptSearch, Settings)
+
+	-- Restore saved settings once the script has had time to create its elements.
+	-- Nothing is saved before then, unless the script calls LoadConfiguration itself.
+	task.delay(4, function()
+		if not globalLoaded then
+			YOGURTLibrary.LoadConfiguration()
+		end
+		if Main:FindFirstChild('Notice') and Main.Notice.Visible then
+			TweenService:Create(Main.Notice, TweenInfo.new(0.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.InOut), {Size = UDim2.new(0, 100, 0, 25), Position = UDim2.new(0.5, 0, 0, -100), BackgroundTransparency = 1}):Play()
+			TweenService:Create(Main.Notice.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
+
+			task.wait(0.5)
+			Main.Notice.Visible = false
+		end
+	end)
 
 	return Window
 end
@@ -3574,19 +4181,25 @@ local function setVisibility(visibility: boolean, notify: boolean?)
 	end
 end
 
-function yogurtLibrary:SetVisibility(visibility: boolean)
+function YOGURTLibrary:SetVisibility(visibility: boolean)
 	setVisibility(visibility, false)
 end
 
-function yogurtLibrary:IsVisible(): boolean
+function YOGURTLibrary:IsVisible(): boolean
 	return not Hidden
 end
 
 local hideHotkeyConnection -- Has to be initialized here since the connection is made later in the script
-function yogurtLibrary:Destroy()
-	yogurtDestroyed = true
-	hideHotkeyConnection:Disconnect()
-	yogurt:Destroy()
+function YOGURTLibrary:Destroy()
+	YOGURTDestroyed = true
+	siaCall("window", "close")
+	if hideHotkeyConnection then
+		hideHotkeyConnection:Disconnect()
+	end
+	for _, connection in keybindConnections do
+		connection:Disconnect()
+	end
+	YOGURT:Destroy()
 end
 
 Topbar.ChangeSize.MouseButton1Click:Connect(function()
@@ -3626,6 +4239,9 @@ Main.Search.Input:GetPropertyChangedSignal('Text'):Connect(function()
 				else
 					element.Visible = false
 				end
+			elseif #Main.Search.Input.Text == 0 then
+				-- A divider the script hid stays hidden
+				element.Visible = not element:GetAttribute("Hidden")
 			else
 				if string.lower(element.Name):find(string.lower(Main.Search.Input.Text), 1, true) then
 					element.Visible = true
@@ -3658,7 +4274,7 @@ if Topbar:FindFirstChild('Settings') then
 	Topbar.Settings.MouseButton1Click:Connect(function()
 		task.spawn(function()
 			for _, OtherTabButton in ipairs(TabList:GetChildren()) do
-				if OtherTabButton.Name ~= "Template" and OtherTabButton.ClassName == "Frame" and OtherTabButton ~= TabButton and OtherTabButton.Name ~= "Placeholder" then
+				if OtherTabButton.Name ~= "Template" and OtherTabButton.ClassName == "Frame" and OtherTabButton.Name ~= "Placeholder" then
 					TweenService:Create(OtherTabButton, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {BackgroundColor3 = SelectedTheme.TabBackground}):Play()
 					TweenService:Create(OtherTabButton.Title, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {TextColor3 = SelectedTheme.TabTextColor}):Play()
 					TweenService:Create(OtherTabButton.Image, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {ImageColor3 = SelectedTheme.TabTextColor}):Play()
@@ -3669,7 +4285,14 @@ if Topbar:FindFirstChild('Settings') then
 				end
 			end
 
-			Elements.UIPageLayout:JumpTo(Elements['yogurt Settings'])
+			-- Clear the search while its tab is still the current page
+			if searchOpen then
+				closeSearch()
+				task.wait()
+			end
+
+			siaCurrentTab = nil
+			Elements.UIPageLayout:JumpTo(Elements['YOGURT Settings'])
 		end)
 	end)
 
@@ -3681,7 +4304,8 @@ Topbar.Hide.MouseButton1Click:Connect(function()
 end)
 
 hideHotkeyConnection = UserInputService.InputBegan:Connect(function(input, processed)
-	if (input.KeyCode == Enum.KeyCode[getSetting("General", "yogurtOpen")]) and not processed then
+	if YOGURTDestroyed then return end
+	if (input.KeyCode == Enum.KeyCode[getSetting("General", "YOGURTOpen")]) and not processed then
 		if Debounce then return end
 		if Hidden then
 			Hidden = false
@@ -3716,7 +4340,7 @@ for _, TopbarButton in ipairs(Topbar:GetChildren()) do
 end
 
 
-function yogurtLibrary:LoadConfiguration()
+function YOGURTLibrary:LoadConfiguration()
 	local config
 
 	if debugX then
@@ -3738,20 +4362,27 @@ function yogurtLibrary:LoadConfiguration()
 			end
 
 			if isfile then 
-				if isfile(ConfigurationFolder .. "/" .. CFileName .. ConfigurationExtension) then
-					loaded = LoadConfiguration(readfile(ConfigurationFolder .. "/" .. CFileName .. ConfigurationExtension))
+				local configPath = ConfigurationFolder .. "/" .. CFileName .. ConfigurationExtension
+				if CLegacyFileName and not callSafely(isfile, configPath) then
+					local legacyPath = ConfigurationFolder .. "/" .. CLegacyFileName .. ConfigurationExtension
+					if callSafely(isfile, legacyPath) then
+						configPath = legacyPath
+					end
+				end
+				if callSafely(isfile, configPath) then
+					loaded = LoadConfiguration(callSafely(readfile, configPath))
 				end
 			else
 				notified = true
-				yogurtLibrary:Notify({Title = "yogurt Configurations", Content = "We couldn't enable Configuration Saving as you are not using software with filesystem support.", Image = 4384402990})
+				YOGURTLibrary:Notify({Title = "YOGURT Configurations", Content = "We couldn't enable Configuration Saving as you are not using software with filesystem support.", Image = 4384402990})
 			end
 		end)
 
 		if success and loaded and not notified then
-			yogurtLibrary:Notify({Title = "yogurt Configurations", Content = "The configuration file for this script has been loaded from a previous session.", Image = 4384403532})
+			YOGURTLibrary:Notify({Title = "YOGURT Configurations", Content = "The configuration file for this script has been loaded from a previous session.", Image = 4384403532})
 		elseif not success and not notified then
-			warn('yogurt Configurations Error | '..tostring(result))
-			yogurtLibrary:Notify({Title = "yogurt Configurations", Content = "We've encountered an issue loading your configuration correctly.\n\nCheck the Developer Console for more information.", Image = 4384402990})
+			warn('YOGURT Configurations Error | '..tostring(result))
+			YOGURTLibrary:Notify({Title = "YOGURT Configurations", Content = "We've encountered an issue loading your configuration correctly.\n\nCheck the Developer Console for more information.", Image = 4384402990})
 		end
 	end
 
@@ -3765,9 +4396,9 @@ if useStudio then
 	-- Feel free to place your own script here to see how it'd work in Roblox Studio before running it on your execution software.
 
 
-	--local Window = yogurtLibrary:CreateWindow({
-	--	Name = "yogurt Example Window",
-	--	LoadingTitle = "yogurt Interface Suite",
+	--local Window = YOGURTLibrary:CreateWindow({
+	--	Name = "YOGURT Example Window",
+	--	LoadingTitle = "YOGURT Interface Suite",
 	--	Theme = 'Default',
 	--	Icon = 0,
 	--	LoadingSubtitle = "by Sirius",
@@ -3786,9 +4417,9 @@ if useStudio then
 	--		Title = "Untitled",
 	--		Subtitle = "Key System",
 	--		Note = "No method of obtaining the key is provided",
-	--		FileName = "Key", -- It is recommended to use something unique as other scripts using yogurt may overwrite your key file
+	--		FileName = "Key", -- It is recommended to use something unique as other scripts using YOGURT may overwrite your key file
 	--		SaveKey = true, -- The user's key will be saved, but if you change the key, they will be unable to use your script
-	--		GrabKeyFromSite = false, -- If this is true, set Key below to the RAW site you would like yogurt to get the key from
+	--		GrabKeyFromSite = false, -- If this is true, set Key below to the RAW site you would like YOGURT to get the key from
 	--		Key = {"Hello"} -- List of keys that will be accepted by the system, can be RAW file links (pastebin, github etc) or simple strings ("hello","key22")
 	--	}
 	--})
@@ -3835,7 +4466,7 @@ if useStudio then
 	--})
 
 
-	----yogurtLibrary:Notify({Title = "yogurt Interface", Content = "Welcome to yogurt. These - are the brand new notification design for yogurt, with custom sizing and yogurt calculated wait times.", Image = 4483362458})
+	----YOGURTLibrary:Notify({Title = "YOGURT Interface", Content = "Welcome to YOGURT. These - are the brand new notification design for YOGURT, with custom sizing and YOGURT calculated wait times.", Image = 4483362458})
 
 	--local Section = Tab:CreateSection("Section Example")
 
@@ -3893,7 +4524,7 @@ if useStudio then
 	--})
 
 	--local thoptions = {}
-	--for themename, theme in pairs(yogurtLibrary.Theme) do
+	--for themename, theme in pairs(YOGURTLibrary.Theme) do
 	--	table.insert(thoptions, themename)
 	--end
 
@@ -3986,15 +4617,4 @@ end
 --	task.spawn(loadWithTimeout, "https://raw.githubusercontent.com/SiriusSoftwareLtd/Sirius/refs/heads/request/boost.lua")
 --end
 
-task.delay(4, function()
-	yogurtLibrary.LoadConfiguration()
-	if Main:FindFirstChild('Notice') and Main.Notice.Visible then
-		TweenService:Create(Main.Notice, TweenInfo.new(0.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.InOut), {Size = UDim2.new(0, 100, 0, 25), Position = UDim2.new(0.5, 0, 0, -100), BackgroundTransparency = 1}):Play()
-		TweenService:Create(Main.Notice.Title, TweenInfo.new(0.3, Enum.EasingStyle.Exponential), {TextTransparency = 1}):Play()
-
-		task.wait(0.5)
-		Main.Notice.Visible = false
-	end
-end)
-
-return yogurtLibrary
+return YOGURTLibrary
