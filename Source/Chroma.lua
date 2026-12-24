@@ -114,7 +114,10 @@ local Window = Library:CreateWindow({
 for _, name in ipairs(ModuleOrder) do
     local module = Modules[name]
     if module and type(module) == "table" and module.Initialize then
-        module.Initialize(Core, Window)
+        local ok, err = pcall(module.Initialize, Core, Window)
+        if not ok then
+            warn("[Chroma] module failed is ", name, err)
+        end
     end
 end
 
