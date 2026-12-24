@@ -12,18 +12,6 @@ Comments are placed as **DEV COMMENTS**, it is meant to explain parts of the cod
 
 --]]
 
---[[
-
-	YOGURT Interface Suite
-	by Sirius
-
-	shlex  | Designing + Programming
-	iRay   | Programming
-	Max    | Programming
-	Damian | Programming
-
-]]
-
 -- Read first, so secure mode covers YOGURT's output from its first line.
 local secureMode = false
 if getgenv then
@@ -57,8 +45,8 @@ end
 -- Remote modules are fetched from a fixed commit rather than a branch, so what runs is exactly what
 -- was reviewed and a push to a branch can't change it under every running script. Bump this to
 -- ship a new version of one of them.
-local YOGURT_COMMIT = "93a15484026fa46151d5ad9003c734fcff9303f3" -- SiriusSoftwareLtd/YOGURT: icons.lua, sia.lua, scriptsearch.lua
-local YOGURT_RAW = "https://raw.githubusercontent.com/SiriusSoftwareLtd/YOGURT/" .. YOGURT_COMMIT .. "/"
+local YOGURT_COMMIT = "93a15484026fa46151d5ad9003c734fcff9303f3" -- SiriusSoftwareLtd/Rayfield: icons.lua, sia.lua, scriptsearch.lua
+local YOGURT_RAW = "https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/" .. YOGURT_COMMIT .. "/"
 
 -- Services
 local UserInputService = getService("UserInputService")
@@ -931,7 +919,7 @@ end
 
 do
 	local AssetPath = YOGURTFolder.."/Assets"
-	local AssetBaseURL = "https://github.com/SiriusSoftwareLtd/YOGURT/blob/main/assets/"
+	local AssetBaseURL = "https://github.com/SiriusSoftwareLtd/Rayfield/blob/main/assets/"
 
 	local assetFiles = {
 		["111263549366178"] = AssetBaseURL.."111263549366178.png?raw=true",
@@ -2103,7 +2091,7 @@ function YOGURTLibrary:CreateWindow(Settings)
 	LoadingFrame.Subtitle.Text = Settings.LoadingSubtitle or "Interface Suite"
 
 	if Settings.LoadingTitle ~= "YOGURT Interface Suite" then
-		LoadingFrame.Version.Text = "YOGURT UI"
+		LoadingFrame.Version.Text = "Rayfield UI"
 	end
 
 	if Settings.Icon and Settings.Icon ~= 0 and Topbar:FindFirstChild('Icon') then
