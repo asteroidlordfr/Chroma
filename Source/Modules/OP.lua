@@ -67,7 +67,7 @@ return {
         })
 
         local antiKnockbackConn
-        GamesTab:CreateToggle({
+        OpTab:CreateToggle({
             Name = "Anti Knockback", CurrentValue = false,
             Callback = function(enabled)
                 if enabled then
