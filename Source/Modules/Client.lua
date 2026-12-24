@@ -105,7 +105,7 @@ return {
         })
     
         ClientTab:CreateToggle({
-            Name = "Player Collision", CurrentValue = false,
+            Name = "Disable Player Collision", CurrentValue = false,
             Callback = function(stateVal)
                 local enabled = stateVal
                 local function setCollision(c, collide)
