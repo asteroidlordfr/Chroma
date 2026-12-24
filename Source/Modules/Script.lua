@@ -1,6 +1,6 @@
 --[[
 
-© Chroma, 2026
+© Chroma, 2027
 Yet another Universal script for Roblox.
 
 Fully open-sourced, and free forever.
@@ -18,6 +18,6 @@ return {
         
         ScriptsTab:CreateButton({Name = "Update Chroma", Callback = function() loadstring(game:HttpGet("https://raw.githubusercontent.com/asteroidlordfr/Chroma/main/Source/Chroma.lua"))() end})
         ScriptsTab:CreateButton({Name = "Infinite Yield", Callback = function() loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))() end})
-        ScriptsTab:CreateButton({Name = "Dex Explorer", Callback = function() loadstring(game:HttpGet("https://raw.githubusercontent.com/asteroidlordfr/Chroma/main/External/Dex%20Explorer/Dex.lua"))() end})
+        ScriptsTab:CreateButton({Name = "Dex Explorer", Callback = function() loadstring(game:HttpGet("https://raw.githubusercontent.com/asteroidlordfr/Chroma/main/Scripts/Dex.lua"))() end})
     end
 }
