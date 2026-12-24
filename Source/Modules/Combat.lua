@@ -56,30 +56,47 @@ return {
             return closestPlayer
         end
         
-        local function toggleAimbot(enable)
+        local function toggleAimbot()
             if state.aimbotConnection then state.aimbotConnection:Disconnect() state.aimbotConnection = nil end
-            if enable then
-                state.aimbotConnection = Core.RunService.RenderStepped:Connect(function()
-                    local mousePos = Core.UserInputService:GetMouseLocation()
-                    if state.fovCircleVisible then
-                        state.fovCircle.Visible = true
-                        pcall(function() state.fovCircle.Position = mousePos end)
-                        state.fovCircle.Radius = 120
-                    end
-                    if state.aimbotRightClick and not Core.UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
-                    local target = getClosestPlayer()
-                    if target and target.Character and target.Character:FindFirstChild("Head") then
-                        local head = target.Character.Head
-                        Core.Camera.CFrame = CFrame.new(Core.Camera.CFrame.Position, head.Position)
-                    end
-                end)
-            else state.fovCircle.Visible = false end
+            if not (state.aimbotEnabled or state.aimbotRightClick) then
+                state.fovCircle.Visible = false
+                return
+            end
+            state.aimbotConnection = Core.RunService.RenderStepped:Connect(function()
+                local mousePos = Core.UserInputService:GetMouseLocation()
+                if state.fovCircleVisible then
+                    state.fovCircle.Visible = true
+                    pcall(function() state.fovCircle.Position = mousePos end)
+                    state.fovCircle.Radius = 120
+                else
+                    state.fovCircle.Visible = false
+                end
+                
+                if state.aimbotRightClick and not Core.UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
+                
+                local target = getClosestPlayer()
+                if target and target.Character and target.Character:FindFirstChild("Head") then
+                    local head = target.Character.Head
+                    Core.Camera.CFrame = CFrame.new(Core.Camera.CFrame.Position, head.Position)
+                end
+            end)
         end
         
         CombatTab:CreateSection("Aimbot")
-        CombatTab:CreateToggle({Name = "Aimbot [RIGHT CLICK]", CurrentValue = false, Callback = function(v) state.aimbotRightClick = v if v then state.aimbotEnabled = false end toggleAimbot(v or state.aimbotEnabled) end})
-        CombatTab:CreateToggle({Name = "Aimbot", CurrentValue = false, Callback = function(v) state.aimbotEnabled = v if v then state.aimbotRightClick = false end toggleAimbot(v or state.aimbotRightClick) end})
-        CombatTab:CreateToggle({Name = "Show FOV Circle", CurrentValue = true, Callback = function(v) state.fovCircleVisible = v state.fovCircle.Visible = v and (state.aimbotEnabled or state.aimbotRightClick) end})
+        CombatTab:CreateToggle({Name = "Aimbot [RIGHT CLICK]", CurrentValue = false, Callback = function(v)
+            state.aimbotRightClick = v
+            if v then state.aimbotEnabled = false end
+            toggleAimbot()
+        end})
+        CombatTab:CreateToggle({Name = "Aimbot", CurrentValue = false, Callback = function(v)
+            state.aimbotEnabled = v
+            if v then state.aimbotRightClick = false end
+            toggleAimbot()
+        end})
+        CombatTab:CreateToggle({Name = "Show FOV Circle", CurrentValue = true, Callback = function(v)
+            state.fovCircleVisible = v
+            state.fovCircle.Visible = v and (state.aimbotEnabled or state.aimbotRightClick)
+        end})
         
         CombatTab:CreateSection("Aimbot - Checks")
         CombatTab:CreateToggle({Name = "Wall Check", CurrentValue = false, Callback = function(v) state.wallCheck = v end})
