@@ -64,6 +64,11 @@ local Core = {
 
 Core.Character = Core.LocalPlayer.Character or Core.LocalPlayer.CharacterAdded:Wait()
 Core.Humanoid = Core.Character:WaitForChild("Humanoid")
+Core.Utils = {}
+
+function Core.Utils.getCharacter()
+    return Core.LocalPlayer.Character or Core.LocalPlayer.CharacterAdded:Wait()
+end
 
 local Modules = {
     Movement = loadModule("Movement"),
@@ -77,6 +82,7 @@ local Modules = {
 }
 
 local ModuleOrder = {
+    "Script",
     "Movement",
     "Visuals",
     "Client",
@@ -84,7 +90,6 @@ local ModuleOrder = {
     "Combat",
     "Game",
     "OP",
-    "Script"
 }
 
 local Window = Library:CreateWindow({
